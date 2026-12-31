@@ -108,18 +108,18 @@ export const RINKS = [
 // Twelve named stones. Weight changes how far they run and how they collide;
 // the band is drawn on the stone; curl is how much rotation they take.
 export const STONES = [
-  { name: 'MABEL', kg: 19.4, curl: 1.05, band: '#c0392b', note: 'heavy, honest' },
-  { name: 'OTTO', kg: 19.1, curl: 0.9, band: '#c0392b', note: 'runs straight' },
-  { name: 'VERA', kg: 18.6, curl: 1.25, band: '#c0392b', note: 'bends late' },
-  { name: 'PIP', kg: 17.9, curl: 1.35, band: '#c0392b', note: 'light, lively' },
-  { name: 'BRUNO', kg: 19.8, curl: 0.8, band: '#c0392b', note: 'a wall with a handle' },
-  { name: 'ROSA', kg: 18.9, curl: 1.1, band: '#c0392b', note: 'likes the centre' },
-  { name: 'HILDA', kg: 19.3, curl: 0.95, band: '#1f5fa8', note: 'never hurries' },
-  { name: 'CASPAR', kg: 18.4, curl: 1.2, band: '#1f5fa8', note: 'curls on command' },
-  { name: 'NILS', kg: 19.6, curl: 0.85, band: '#1f5fa8', note: 'takeout weight' },
-  { name: 'GRETA', kg: 18.8, curl: 1.15, band: '#1f5fa8', note: 'draws to the button' },
-  { name: 'EMIL', kg: 18.1, curl: 1.3, band: '#1f5fa8', note: 'skips on slick ice' },
-  { name: 'JUNO', kg: 19.0, curl: 1.0, band: '#1f5fa8', note: 'the closer' },
+  { name: 'MABEL', kg: 19.4, curl: 1.05, band: '#c0392b', note: 'heavy, honest', mark: 'stripe2', handle: '#f2c94c' },
+  { name: 'OTTO', kg: 19.1, curl: 0.9, band: '#c0392b', note: 'runs straight', mark: 'dots', handle: '#e8edf2' },
+  { name: 'VERA', kg: 18.6, curl: 1.25, band: '#c0392b', note: 'bends late', mark: 'ring', handle: '#f4ead5' },
+  { name: 'PIP', kg: 17.9, curl: 1.35, band: '#c0392b', note: 'light, lively', mark: 'star', handle: '#ffd166' },
+  { name: 'BRUNO', kg: 19.8, curl: 0.8, band: '#c0392b', note: 'a wall with a handle', mark: 'cross', handle: '#2c3542' },
+  { name: 'ROSA', kg: 18.9, curl: 1.1, band: '#c0392b', note: 'likes the centre', mark: 'slash', handle: '#f7c8d8' },
+  { name: 'HILDA', kg: 19.3, curl: 0.95, band: '#1f5fa8', note: 'never hurries', mark: 'stripe2', handle: '#f2c94c' },
+  { name: 'CASPAR', kg: 18.4, curl: 1.2, band: '#1f5fa8', note: 'curls on command', mark: 'ring', handle: '#bfe3ff' },
+  { name: 'NILS', kg: 19.6, curl: 0.85, band: '#1f5fa8', note: 'takeout weight', mark: 'cross', handle: '#e8edf2' },
+  { name: 'GRETA', kg: 18.8, curl: 1.15, band: '#1f5fa8', note: 'draws to the button', mark: 'dots', handle: '#ffd166' },
+  { name: 'EMIL', kg: 18.1, curl: 1.3, band: '#1f5fa8', note: 'skips on slick ice', mark: 'slash', handle: '#c8f2d8' },
+  { name: 'JUNO', kg: 19.0, curl: 1.0, band: '#1f5fa8', note: 'the closer', mark: 'star', handle: '#f4ead5' },
 ];
 
 // Six skips you meet across the rinks. Style is how they treat the wear map:
@@ -130,31 +130,37 @@ export const OPPONENTS = [
     name: 'MABEL VOSS', team: 'VOSS', colour: '#1f5fa8', style: 'highway',
     skill: 0.62, aggression: 0.55,
     line: 'She sweeps a motorway down the middle and lives on it.',
+    outfit: { coat: '#274b73', hat: 'cap', scarf: '#f2c94c', skin: '#e8b48c', hair: '#5a3a22' },
   },
   {
     name: 'OLD PETTER', team: 'PETTER', colour: '#1f5fa8', style: 'keeper',
     skill: 0.66, aggression: 0.35,
     line: 'He guards the rough ice like it owes him money.',
+    outfit: { coat: '#4a4238', hat: 'flat', scarf: '#a33b2e', skin: '#d99e73', hair: '#cfcfcf' },
   },
   {
     name: 'VERA LIND', team: 'LIND', colour: '#1f5fa8', style: 'thief',
     skill: 0.72, aggression: 0.6,
     line: 'She never builds a road. She rides yours.',
+    outfit: { coat: '#5b2a4a', hat: 'hood', scarf: '#e5638c', skin: '#f0c8a8', hair: '#22202a' },
   },
   {
     name: 'BRUNO HALE', team: 'HALE', colour: '#1f5fa8', style: 'highway',
     skill: 0.7, aggression: 0.85,
     line: 'Takeout weight, every stone, roads be damned.',
+    outfit: { coat: '#333a44', hat: 'beanie', scarf: '#e07a5f', skin: '#c98a5e', hair: '#1d1d1d' },
   },
   {
     name: 'GRETA AHL', team: 'AHL', colour: '#1f5fa8', style: 'keeper',
     skill: 0.78, aggression: 0.45,
     line: 'Draws to the button through ice nobody else can read.',
+    outfit: { coat: '#2e5a50', hat: 'cap', scarf: '#f4ead5', skin: '#eec39f', hair: '#b5524a' },
   },
   {
     name: 'THE ICEMAN', team: 'ICEMAN', colour: '#1f5fa8', style: 'thief',
     skill: 0.84, aggression: 0.7,
     line: 'Eight ends of your own sweeping, handed back to you.',
+    outfit: { coat: '#16222e', hat: 'hood', scarf: '#9fd8f2', skin: '#d8b294', hair: '#e8edf2' },
   },
 ];
 

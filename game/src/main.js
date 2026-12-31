@@ -30,6 +30,12 @@ if (shot) {
 
 const input = new Input(canvas);
 
+// Test handle for headless verification (state reads only).
+window.__longhouse = {
+  get world() { return world; },
+  get screen() { return screen; },
+};
+
 function fitCanvas() {
   const scale = Math.min(window.innerWidth / VIEW.width, window.innerHeight / VIEW.height);
   canvas.width = Math.round(VIEW.width * scale * (window.devicePixelRatio || 1));

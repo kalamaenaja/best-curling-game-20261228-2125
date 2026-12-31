@@ -1,7 +1,7 @@
 // Screenshot scenes behind ?shot=line|takeout|rink|final. Each plays the real rules:
 // stones are thrown with the real physics on a real wear map, sweeping included,
 // so the frame is a moment the game genuinely produces. Same seed, same frame.
-import { SHEET, STEP } from './config.js';
+import { OPPONENTS, RINKS, SHEET, STEP } from './config.js';
 import { PHASE_AIM, PHASE_SLIDE } from './world.js';
 import { SCREEN_PLAY } from './render.js';
 
@@ -50,7 +50,10 @@ function place(world, team, stoneIndex, x, y) {
 
 export function stageShot(name, world) {
   if (name === 'takeout') {
-    // A full house, then the takeout that clears it — mid-collision frame.
+    // A full house at the foundry, then the takeout that clears it —
+    // mid-collision frame, impact starburst still up.
+    world.rink = RINKS[6]; // THE FOUNDRY
+    world.opponent = OPPONENTS[3]; // BRUNO HALE
     world.end = 4;
     world.score = [3, 2];
     place(world, 1, 0, 0.15, SHEET.teeY + 0.1); // HILDA shot
@@ -58,17 +61,17 @@ export function stageShot(name, world) {
     place(world, 0, 0, 0.75, SHEET.teeY - 0.35); // MABEL
     place(world, 1, 5, 0.45, SHEET.teeY + 0.75); // JUNO
     place(world, 0, 3, -0.3, SHEET.teeY - 2.6); // PIP guard
-    world.thrown = [4, 4];
     world.hammer = 0;
     buildRoadQuiet(world);
+    world.thrown = [4, 4]; // next player stone is BRUNO, takeout weight
     world.turn = 0;
     world.phase = PHASE_AIM;
     world.throwStone(0, Math.atan2(0.72, SHEET.teeY), 0.93, 1);
     // Step until just after first contact.
     for (let i = 0; i < 60 * 30; i += 1) {
-      world.step(STEP, { sweep: true });
+      world.step(STEP, { sweep: world.moving && world.moving.y < 23 });
       const s = world.moving;
-      if (s && s.hit.length > 0 && s.y > SHEET.teeY - 1.2) break;
+      if (s && s.hit.length > 0 && s.y > SHEET.teeY - 0.35) break;
       if (world.phase !== PHASE_SLIDE) break;
     }
     world.banner = {
@@ -100,14 +103,17 @@ export function stageShot(name, world) {
   }
 
   if (name === 'final') {
-    // Last end, ice full of roads, last stone in hand with the fork priced.
+    // Last end at the Long House, ice full of roads, last stone in hand
+    // with the fork priced.
+    world.rink = RINKS[7]; // THE LONG HOUSE
+    world.opponent = OPPONENTS[5]; // THE ICEMAN
     world.end = 6;
     world.score = [5, 5];
     world.hammer = 0;
     buildRoad(world, 0, -0.45);
     buildRoad(world, 1, 0.45);
     buildRoad(world, 0, 0.9);
-    for (let i = 0; i < 5; i += 1) world.roughenIce();
+    for (let i = 0; i < 3; i += 1) world.roughenIce();
     place(world, 1, 5, 0.1, SHEET.teeY + 0.05); // JUNO shot
     place(world, 1, 0, -0.7, SHEET.teeY - 0.6); // HILDA
     place(world, 0, 0, 0.85, SHEET.teeY - 0.5); // MABEL
@@ -139,7 +145,7 @@ export function stageShot(name, world) {
   for (let i = 0; i < 60 * 30; i += 1) {
     world.step(STEP, { sweep: true });
     const s = world.moving;
-    if (s && s.y > 15) break;
+    if (s && s.y > 17.2) break;
     if (world.phase !== PHASE_SLIDE) break;
   }
   world.banner = {

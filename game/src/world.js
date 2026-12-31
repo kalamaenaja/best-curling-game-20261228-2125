@@ -48,7 +48,8 @@ export class World {
     this.time = 0;
     this.moving = null;
     this.sweeping = false;
-    this.brush = { x: 0, y: 0, active: false, team: 0 };
+    this.brush = { x: 0, y: 0, active: false, team: 0, style: 'player', count: 2 };
+    this.impact = null; // {x, y, at} last hard stone-on-stone hit, for rendering
     this.trail = []; // brush trail points for rendering {x, y, age, team}
     this.lastShot = null;
     this.roadsBuilt = [0, 0]; // metres of slick road each team has laid
@@ -229,6 +230,9 @@ export class World {
         a.moving = true; b.moving = true;
         const hitter = Math.hypot(a.vx, a.vy) > Math.hypot(b.vx, b.vy) ? b : a;
         const victim = hitter === a ? b : a;
+        if (Math.abs(along) > 0.35) {
+          this.impact = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, at: this.time };
+        }
         if (Math.abs(along) > 0.35 && hitter.team !== victim.team) {
           if (!hitter.hit.includes(victim.def.name)) hitter.hit.push(victim.def.name);
         }
@@ -417,12 +421,15 @@ export class World {
       power = 0.63 - Math.max(0, slick) * 0.1 + (this.rand() - 0.5) * err;
       if (opp.style === 'keeper') power += Math.max(0, slick) * 0.05;
     }
+    // Fast ice needs less weight, slow ice more — skips read their rink.
+    power *= Math.pow(1 / this.rink.speed, plan.kind === 'draw' || plan.kind === 'guard' ? 0.7 : 0.35);
     power = Math.max(0.3, Math.min(1, power));
     const stone = this.throwStone(1, angle, power, curlDir);
     stone.aiKind = plan.kind;
-    // The opponent sweeps by style: highway sweeps hard (builds the road),
-    // thief sweeps only to stay on your road, keeper barely sweeps.
-    stone.aiSweep = opp.style === 'highway' ? 0.95 : opp.style === 'thief' ? 0.55 : 0.18;
+    // The opponent sweeps by style, visibly: highway sends two sweepers the
+    // whole way (builds the road), thief sweeps low only while riding polish,
+    // keeper leaves the brush planted until the stone nears the house.
+    stone.aiSweep = opp.style;
     this.aiPlan = null;
   }
 
@@ -479,9 +486,21 @@ export class World {
     if (this.phase === PHASE_SLIDE && this.moving) {
       const s = this.moving;
       if (s.team === 0 && input.sweep) {
-        this.brush = { x: s.x + (input.sweepX || 0), y: s.y + 0.85, active: true, team: 0 };
-      } else if (s.team === 1 && s.aiSweep && this.rand() < s.aiSweep) {
-        this.brush = { x: s.x, y: s.y + 0.85, active: true, team: 1 };
+        this.brush = {
+          x: s.x + (input.sweepX || 0), y: s.y + 0.85, active: true, team: 0,
+          style: 'player', count: 2,
+        };
+      } else if (s.team === 1 && s.aiSweep) {
+        const style = s.aiSweep;
+        const wants = style === 'highway'
+          || (style === 'thief' && (this.slickAt(s.x, s.y) > 0.22 || s.y > 27))
+          || (style === 'keeper' && s.y > 29.5);
+        if (wants) {
+          this.brush = {
+            x: s.x, y: s.y + 0.85, active: true, team: 1, style,
+            count: style === 'highway' ? 2 : 1,
+          };
+        }
       }
       if (this.brush.active) {
         this.trail.push({ x: this.brush.x, y: this.brush.y, age: 0, team: this.brush.team });

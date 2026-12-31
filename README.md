@@ -7,10 +7,15 @@
 **SWEEP THE LONG HOUSE** — a curling game where the ice remembers every sweep.
 A path you polish stays polished: later stones run farther and bend less on it,
 yours and your opponent's alike, while untouched ice roughens every end.
-Build a highway and live with who rides it. 8 named rinks, 12 named stones,
-6 skips who build roads, guard rough ice, or steal yours. Six ends a match,
-hammer, guards, takeouts, draws to the button — and a forecast that prices
-every throw before you release it.
+Build a highway and live with who rides it. 8 named rinks — a dockside
+warehouse, a frozen lake, a night-market roof, a granary, harbour ice, a
+chapel hall, a foundry, and the Long House — each drawn as its own place
+with its own crowd, boards, and texture showing through the ice. 12 named
+stones, each with its own band mark and handle; 6 skips in their own kit
+who visibly build roads with two sweepers, guard rough ice with the brush
+planted, or steal yours. Six ends a match, hammer, guards, takeouts,
+draws to the button — and a forecast that prices every throw before you
+release it.
 
 Mouse aims, hold and release sets weight, A/D sets curl, hold SPACE to sweep.
 
