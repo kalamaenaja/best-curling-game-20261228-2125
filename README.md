@@ -59,9 +59,23 @@ up the champion-path ladder to the newly unlocked rink. Your first
 throw is taught in place — aim, weight, then the sweep/save fork —
 skippable with T, and never shown again in the cup run.
 
-Mouse aims, hold and release sets weight, A/D sets curl, hold SPACE to
-sweep, Q swaps stones, 1/2 picks QUICK or CUP on the title screen, ENTER
-fast-forwards, T skips the tutorial, M mutes.
+The hammer is priced on every aim panel — blank keeps it, one point
+hands it over, a steal is worth more than a feed — and the skips plan
+by the same arithmetic: they blank for the hammer, steal-or-die late,
+peel to protect a lead, and build for two when trailing. They also
+talk, briefly and in character (a thief gloats over your road, a keeper
+over the guard), one line at a time through the banner queue. The
+crowd bounces and flips its signs on takeouts, buttons and steals.
+Rink 8 is THE FINAL under spotlights with the cup on its pedestal;
+every rematch the skip reads your ice a little better, shown on the
+HUD, and winning it raises the trophy. The cup table, rink, pace and
+rematch counts persist across reloads, with an explicit RESET CUP
+button on the title screen.
+
+Mouse or touch aims, hold and release sets weight, A/D or the on-screen
+curl buttons set curl, hold SPACE, the pointer, or the big SWEEP button
+to sweep, Q swaps stones, 1/2 picks QUICK or CUP on the title screen,
+ENTER fast-forwards, T skips the tutorial, R resets the cup, M mutes.
 
 ## Run it
 

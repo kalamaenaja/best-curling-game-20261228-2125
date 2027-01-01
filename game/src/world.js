@@ -11,6 +11,37 @@ export const PHASE_AI = 'ai'; // opponent is about to throw
 export const PHASE_END = 'end'; // end scored, brief pause
 export const PHASE_OVER = 'over';
 
+// Short contextual skip lines, by road style. One queue, 8 s cooldown
+// (see skipLine) — a thief gloats about your road, a keeper about the
+// guard, a highway builder about the motorway. Kept under ~38 chars so
+// the banner type stays giant.
+const SKIP_LINES = {
+  thief: {
+    roadStolen: ['Your road. My stone. Thanks.', 'You polished that for me.', 'Nice highway. I live here now.'],
+    guardHeld: ['Behind your guard? Cute.', 'That guard is a door, not a wall.'],
+    chipped: ['That one will bend funny now.', 'Granite remembers. So do I.'],
+    steal: ['No hammer? No problem.', 'Stolen ends taste better.'],
+    stolenFrom: ['You stole that? Noted.', 'Enjoy it. I collect debts.'],
+    hammer: ['Blank. Hammer stays mine.', 'One point was too cheap.'],
+  },
+  keeper: {
+    roadStolen: ['Even I take a free road.', 'Once. Do not expect it again.'],
+    guardHeld: ['The guard stands. As planned.', 'Rough ice, honest guard.', 'Nothing passes that stone.'],
+    chipped: ['It will curl more. I read that too.', 'Marked granite, marked card.'],
+    steal: ['Quietly taken. No hammer needed.', 'The rough lane pays out.'],
+    stolenFrom: ['A steal. The guard held anyway.', 'Hm. The ice owes me one.'],
+    hammer: ['Blank. The hammer stays home.', 'Patience keeps the last stone.'],
+  },
+  highway: {
+    roadStolen: ['Roads are for riding!', 'Sweep it and I will drive it.'],
+    guardHeld: ['My guard, my motorway.', 'Parked right on the fast lane.'],
+    chipped: ['Hit hard, bend harder!', 'That chip is a steering wheel.'],
+    steal: ['Stolen at full speed!', 'No hammer, all highway.'],
+    stolenFrom: ['You stole my end?!', 'Fine. I build a bigger road.'],
+    hammer: ['Blank keeps my hammer. Worth it.', 'One point? I keep the hammer.'],
+  },
+};
+
 const COLS = Math.ceil((SHEET.halfWidth * 2) / WEAR.cell);
 const ROWS = Math.ceil(SHEET.length / WEAR.cell);
 
@@ -24,6 +55,7 @@ export function createCup() {
     name: 'LONG HOUSE CUP',
     round: 1, // rink number in the cup run
     champion: false,
+    rematches: {}, // rinkIndex -> rematches played there (escalation)
     tutorialDone: false, // first-match onboarding, once per cup run
     tutorialStage: 0, // 0 aim, 1 weight, 2 sweep/save fork
     lastParallel: '',
@@ -86,6 +118,18 @@ export class World {
     this.lastEndSummary = null;
     this.endEvents = []; // named shots this end, for SHOT OF THE END
     this.unlockAnim = null; // {from, to, t0} champion-path animation
+    // Skip dialogue: one queue (the banner queue), a cooldown so lines
+    // never chatter, and per-style event counts the sim can measure.
+    this.lastDialogueAt = -99;
+    this.dialogueCount = 0;
+    this.styleStats = {
+      roadStolen: 0, guardHeld: 0, chipped: 0, steal: 0,
+      takeout: 0, button: 0, blank: 0, hammerKept: 0,
+    };
+    // Crowd reaction: excite 0..1 decays; render bounces the stands and
+    // flips the held signs to the named moment.
+    this.crowd = { excite: 0, team: -1, kind: '', until: 0 };
+    this.introPending = this.rinkIndex >= RINKS.length - 1; // THE FINAL intro
     // Throwing order per team (indices into that team's six stones). The
     // player may swap the next two stones before a throw; skips do it too.
     this.order = [[0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 4, 5]];
@@ -124,6 +168,36 @@ export class World {
     this.ledger.push({ end: this.end, title, detail, team });
     if (this.ledger.length > 24) this.ledger.shift();
     this.log.push({ t: this.time, title, sub: detail, team });
+  }
+
+  /** The crowd reacts to a named moment: takeout, button, end steal. */
+  crowdReact(kind, team, strength = 1) {
+    if (this.staging) return;
+    this.crowd = { excite: Math.min(1, strength), team, kind, until: this.time + 3.2 };
+    this.sfx.push({ type: 'crowd', strength });
+  }
+
+  /**
+   * A short contextual line from the opposing skip, through the one
+   * banner queue, at most one per 18 s of match time. Lines are per
+   * style, so a thief, a keeper and a highway builder sound different
+   * about the same event. Returns true when the line was queued.
+   */
+  skipLine(event) {
+    if (this.staging) return false;
+    // Consequence banners outrank chatter: a line only speaks into a
+    // clear queue, and at most once per 18 s of match time.
+    if (this.banner || this.bannerQueue.length) return false;
+    if (this.time - this.lastDialogueAt < 18) return false;
+    const opp = this.opponent;
+    const lines = SKIP_LINES[opp.style] || SKIP_LINES.highway;
+    const pool = lines[event];
+    if (!pool || !pool.length) return false;
+    const line = pool[Math.floor(this.rand() * pool.length) % pool.length];
+    this.lastDialogueAt = this.time;
+    this.dialogueCount += 1;
+    this.pushBanner(`\u201c${line}\u201d`, `${opp.name} \u00b7 ${event.replace(/([A-Z])/g, ' $1').toLowerCase()}`, 1, 2.9);
+    return true;
   }
 
   wearOf(name) {
@@ -281,6 +355,30 @@ export class World {
   conditionLabel(end = this.end) {
     const c = this.iceCondition(end);
     return c.id === 'crosswind' ? `${c.name} ${c.windDir > 0 ? '→' : '←'}` : c.name;
+  }
+
+  /**
+   * The hammer, priced for whoever is about to throw: what scoring one
+   * costs (the hammer changes hands), what a blank keeps, and what the
+   * score/end state demands. Shown on the aim panel; the AI plans by
+   * the same arithmetic (see planAi strategy).
+   */
+  hammerContext(team = 0) {
+    const endsLeft = this.endsTotal - this.end + 1;
+    const diff = this.score[team] - this.score[1 - team];
+    const mine = this.hammer === team;
+    const lastStone = this.thrown[team] >= MATCH.stonesPerEnd - 1;
+    const who = mine ? (team === 0 ? 'YOUR HAMMER' : `${this.opponent.team} HAMMER`)
+      : (team === 0 ? `${this.opponent.team} HAMMER` : 'YOUR HAMMER');
+    let price;
+    if (endsLeft === 1 && diff < 0) price = `last end, down ${-diff} — points or bust`;
+    else if (endsLeft === 1 && diff > 0) price = `last end, up ${diff} — clear the house`;
+    else if (mine && lastStone && endsLeft > 1 && diff >= 0) price = 'BLANK KEEPS HAMMER — 1 pt hands it over';
+    else if (mine && lastStone && diff < 0) price = 'hammer stone — 2+ or wasted';
+    else if (!mine && lastStone) price = 'steal or blank — never feed 2';
+    else if (mine) price = 'build for 2 — blank beats 1';
+    else price = 'guards + a steal is the price';
+    return { who, price, endsLeft, diff, mine, lastStone };
   }
 
   // ---- match flow --------------------------------------------------------
@@ -475,6 +573,7 @@ export class World {
               || this.wearLabel(victim.def.name) === 'BATTERED')) {
             this.addLedger(`${victim.def.name} IS ${this.wearLabel(victim.def.name)}`,
               `${hitter.def.name} hit it hard — it will curl more and run short now`, hitter.team);
+            if (victim.team === 1) { this.styleStats.chipped += 1; this.skipLine('chipped'); }
           }
           if (!this.rivalry.biggestHit || Math.abs(along) > this.rivalry.biggestHit.speed) {
             this.rivalry.biggestHit = {
@@ -526,6 +625,8 @@ export class World {
     let title = null; let sub = '';
     if (s.hit.length > 0) {
       this.takeouts[s.team] += s.hit.length;
+      if (s.team === 1) this.styleStats.takeout += 1;
+      this.crowdReact('takeout', s.team, 0.9);
       title = s.team === 0
         ? `${s.def.name} REMOVES ${s.hit.join(' + ')}`
         : `${opp.name} REMOVES ${s.hit.join(' + ')}`;
@@ -539,6 +640,7 @@ export class World {
       if ((s.rodeOther || 0) > 4 && owner !== -1 && owner !== s.team) {
         this.roadsRidden[s.team] += 1;
         this.rivalry.roadsStolen[s.team] += 1;
+        if (s.team === 1) { this.styleStats.roadStolen += 1; this.skipLine('roadStolen'); }
         const built = this.rememberedRoad(owner, s.x);
         title = s.team === 0
           ? `${s.def.name} RODE ${opp.team}'S ROAD`
@@ -557,6 +659,8 @@ export class World {
         sub = `${Math.round(s.rodeRoad)} m of slick ice under the stone`;
       }
     } else if (inHouse && dist < 0.45) {
+      if (s.team === 1) this.styleStats.button += 1;
+      this.crowdReact('button', s.team, 0.8);
       title = `${s.def.name} ON THE BUTTON`;
       sub = s.team === 0 ? 'shot stone, buried in the middle' : `${opp.name} sits shot stone`;
       this.addLedger(title, sub, s.team);
@@ -565,7 +669,7 @@ export class World {
       sub = thrownTotal <= MATCH.freeGuardStones
         ? 'free guard — it cannot be removed yet'
         : 'the draw lane is closed';
-    } else if (!s.live) {
+    } else if (!s.live && s.aiKind !== 'blank') {
       title = `${s.def.name} IS GONE`;
       sub = s.y < SHEET.hogY ? 'short of the hog line' : 'through the house and out the back';
     }
@@ -615,6 +719,7 @@ export class World {
       if (s.live && s.guard && !guardCounted[s.team]) {
         guardCounted[s.team] = true;
         this.rivalry.guardsHeld[s.team] += 1;
+        if (s.team === 1) { this.styleStats.guardHeld += 1; this.skipLine('guardHeld'); }
         this.addLedger(`${s.def.name} HELD THE GUARD`,
           `still standing at the count in end ${this.end}`, s.team);
       }
@@ -623,6 +728,9 @@ export class World {
     const scorer = points[0] > 0 ? 0 : points[1] > 0 ? 1 : -1;
     if (scorer !== -1 && scorer !== hammerBefore) {
       this.rivalry.steals[scorer] += 1;
+      this.crowdReact('steal', scorer, 1);
+      if (scorer === 1) { this.styleStats.steal += 1; this.skipLine('steal'); }
+      else this.skipLine('stolenFrom');
       this.addLedger(scorer === 0 ? `YOU STOLE END ${this.end}` : `${opp.name} STOLE END ${this.end}`,
         `scored ${points[scorer]} without the hammer`, scorer);
     }
@@ -656,6 +764,14 @@ export class World {
         this.cup.parallel.push({ a: bye.team, b: 'BYE', aPts: 0, bPts: 0, rink: 'scouting your sheet' });
       }
       this.cup.lastParallel = parallel.join(' · ');
+    }
+    if (scorer === -1 && this.end < this.endsTotal) {
+      // A blank end: the hammer stays where it was. That was the price
+      // on the aim panel, and now it is paid out.
+      if (hammerBefore === 1) { this.styleStats.blank += 1; this.styleStats.hammerKept += 1; }
+      this.addLedger(`BLANK — ${hammerBefore === 0 ? 'YOU KEEP' : `${opp.team} KEEPS`} THE HAMMER`,
+        'nobody scored, so the last stone stays put', hammerBefore);
+      if (hammerBefore === 1) this.skipLine('hammer');
     }
     const title = points[0] > 0
       ? `END ${this.end}: YOU ${points[0]}`
@@ -721,16 +837,61 @@ export class World {
     const thrownTotal = this.thrown[0] + this.thrown[1];
     let kind = 'draw';
     let targetX = 0; let targetY = SHEET.teeY;
+    // Hammer strategy, priced by score/end/hammer (same arithmetic the
+    // aim panel shows the player). Deterministic when the price is
+    // clear, so the choice visibly changes with the state:
+    //  - hammer + last stone + tied/ahead + only 1 on offer + ends left
+    //    -> BLANK: throw through, keep the hammer for a 2 next end.
+    //  - no hammer + last stone + trailing late -> takeout/draw to steal.
+    //  - leading late -> peel/takeout, keep the house clean.
+    //  - trailing late with hammer -> build (guard/draw), never blank.
+    const ctx = this.hammerContext(1);
+    const myInHouse = mine.filter(inHouse);
+    const counting = shotStone && shotStone.team === 1
+      ? myInHouse.filter((s) => Math.hypot(s.x, s.y - SHEET.teeY)
+        < Math.min(...theirs.filter(inHouse).map((t) => Math.hypot(t.x, t.y - SHEET.teeY)), Infinity)).length
+      : 0;
+    let strategy = null;
+    if (ctx.mine && ctx.lastStone && ctx.endsLeft > 1 && ctx.diff >= 0
+      && counting <= 1 && !(shotStone && shotStone.team === 0)) {
+      strategy = 'blank-keeps-hammer';
+    } else if (!ctx.mine && ctx.lastStone && ctx.diff < 0 && ctx.endsLeft <= 2
+      && shotStone && shotStone.team === 0) {
+      strategy = 'steal-or-die';
+    } else if (ctx.diff >= 2 && ctx.endsLeft <= 2 && guards.length > 0
+      && thrownTotal > MATCH.freeGuardStones) {
+      strategy = 'protect-lead';
+    } else if (ctx.mine && ctx.diff < 0 && ctx.endsLeft <= 2) {
+      strategy = 'build-for-two';
+    }
+    if (strategy === 'blank-keeps-hammer') {
+      // Blank down a wide empty lane, never through the counting
+      // stones: a hit turns the priced blank into a cheap 1.
+      const lanes = [-1.75, -1.25, 1.25, 1.75];
+      const lane = lanes.sort((a, b) => {
+        const clearance = (x) => Math.min(...this.stones.filter((st) => st.live)
+          .map((st) => Math.abs(st.x - x)), 9);
+        return clearance(b) - clearance(a);
+      })[0];
+      this.aiPlan = {
+        kind: 'blank', targetX: lane, targetY: SHEET.backY + 1.2, targetName: null,
+        memory: null, stoneSwap: null, strategy, delay: 0.8 + this.rand() * 0.55,
+      };
+      return;
+    }
     const wantTakeout = shotStone && shotStone.team === 0
-      && this.rand() < opp.aggression + (this.thrown[1] >= MATCH.stonesPerEnd - 1 ? 0.3 : 0);
+      && (strategy === 'steal-or-die' || strategy === 'protect-lead'
+        || this.rand() < opp.aggression + (this.thrown[1] >= MATCH.stonesPerEnd - 1 ? 0.3 : 0));
     let targetName = null;
     if (wantTakeout) {
       kind = 'takeout';
       targetX = shotStone.x; targetY = shotStone.y; targetName = shotStone.def.name;
-    } else if (guards.length > 0 && thrownTotal > MATCH.freeGuardStones && this.rand() < 0.5) {
+    } else if (guards.length > 0 && thrownTotal > MATCH.freeGuardStones
+      && (strategy === 'protect-lead' || this.rand() < 0.5)) {
       kind = 'peel';
       targetX = guards[0].x; targetY = guards[0].y; targetName = guards[0].def.name;
-    } else if (shotStone && shotStone.team === 1 && this.rand() < 0.55) {
+    } else if (shotStone && shotStone.team === 1 && this.thrown[1] < MATCH.stonesPerEnd - 1
+      && (strategy === 'build-for-two' || this.rand() < 0.55)) {
       kind = 'guard';
       targetX = shotStone.x * 0.7; targetY = SHEET.teeY - SHEET.houseR - 1.1;
     } else {
@@ -815,7 +976,7 @@ export class World {
       }
     }
     this.aiPlan = {
-      kind, targetX, targetY, targetName, memory, stoneSwap,
+      kind, targetX, targetY, targetName, memory, stoneSwap, strategy,
       delay: 0.8 + this.rand() * 0.55,
     };
   }
@@ -824,11 +985,19 @@ export class World {
    * Effective skill: the ICEMAN you meet on rinks 6-8 is not the same man
    * three times — each rematch he has read more of your ice.
    */
+  /** Rematches played on this rink (cup persistence carries the count). */
+  rematchCount() {
+    return (this.cup.rematches && this.cup.rematches[this.rinkIndex]) || 0;
+  }
+
   aiSkill() {
     const base = this.opponent.skill;
     const escalation = this.opponent.team === 'ICEMAN'
       ? Math.max(0, this.rinkIndex - 5) * 0.035 : 0;
-    return Math.min(0.93, base + escalation);
+    // Every rematch, the skip has read more of your ice: +0.02 skill,
+    // capped, and shown on the HUD so the price is visible.
+    const rematch = Math.min(0.06, this.rematchCount() * 0.02);
+    return Math.min(0.93, base + escalation + rematch);
   }
 
   /**
@@ -848,6 +1017,12 @@ export class World {
     const baseAngle = Math.atan2(plan.targetX + curlDir * 0.55 * def.curl, plan.targetY);
     const score = (fc, power) => {
       const d = Math.hypot(fc.x - plan.targetX, fc.y - plan.targetY);
+      if (plan.kind === 'blank') {
+        // Through the house and out the back, touching nothing: the
+        // end blanks and the hammer stays. A hit ruins the price.
+        if (fc.hitName) return 5 + d;
+        return fc.y > SHEET.backY ? Math.abs(fc.x) : 3 - fc.y / SHEET.teeY;
+      }
       if (plan.kind === 'takeout' || plan.kind === 'peel') {
         if (fc.hitName && fc.hitName === plan.targetName) {
           // A centred hit at firm weight removes and stays; maximum power
@@ -869,8 +1044,9 @@ export class World {
         if (!best || v < best.v) best = { v, angle, power };
       }
     };
-    const pLo = plan.kind === 'takeout' || plan.kind === 'peel' ? 0.68 : 0.4;
-    const pHi = plan.kind === 'takeout' || plan.kind === 'peel' ? 1.0 : 0.8;
+    const pLo = plan.kind === 'blank' ? 0.8
+      : plan.kind === 'takeout' || plan.kind === 'peel' ? 0.68 : 0.4;
+    const pHi = plan.kind === 'takeout' || plan.kind === 'peel' || plan.kind === 'blank' ? 1.0 : 0.8;
     const angles = []; const powers = [];
     for (let a = -0.018; a <= 0.0181; a += 0.006) angles.push(baseAngle + a);
     for (let p = pLo; p <= pHi + 1e-9; p += 0.03) powers.push(p);
@@ -901,6 +1077,12 @@ export class World {
     const power = Math.max(0.3, Math.min(1, solved.power + tri() * powerErr));
     const stone = this.throwStone(1, angle, power, curlDir);
     stone.aiKind = plan.kind;
+    if (plan.kind === 'blank') {
+      this.pushBanner(`${opp.name} BLANKS — KEEPS HAMMER`,
+        'one point was too cheap: the last stone stays theirs next end', 1, 3.2);
+      this.addLedger(`${opp.name} BLANKED FOR THE HAMMER`,
+        'threw through the house rather than take 1 and hand it over', 1);
+    }
     if (plan.stoneSwap) {
       const sw = plan.stoneSwap;
       this.pushBanner(`${opp.name} SWAPS TO ${sw.now}`,
@@ -991,6 +1173,9 @@ export class World {
     if (this.banner && this.time > this.banner.until) {
       const next = this.bannerQueue.shift();
       this.banner = next ? { ...next, until: this.time + next.dur } : null;
+    }
+    if (this.crowd.excite > 0 && this.time > this.crowd.until) {
+      this.crowd.excite = Math.max(0, this.crowd.excite - dt * 0.8);
     }
     for (const p of this.trail) p.age += dt;
     this.trail = this.trail.filter((p) => p.age < 1.4);

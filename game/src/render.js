@@ -5,6 +5,7 @@
 
 import { FONT, FONT_UI, MATCH, OPPONENTS, PACES, PLAYER, RINKS, SHEET, STONES, VIEW } from './config.js';
 import { PHASE_AI, PHASE_AIM, PHASE_END, PHASE_OVER, PHASE_SLIDE } from './world.js';
+import { CURL_BUTTONS, SWEEP_BUTTON } from './input.js';
 import { hashString, makeRandom } from './random.js';
 
 export const SCREEN_TITLE = 'title';
@@ -565,11 +566,30 @@ function drawBackdrop(ctx, world) {
       ctx.fill();
     }
   }
+  const isFinal = world.rinkIndex >= RINKS.length - 1;
+  if (isFinal) {
+    // Final lighting: two spotlights rake the house, gold wash above.
+    for (const sx of [120, VIEW.width - 120]) {
+      const beam = ctx.createLinearGradient(sx, 96, VIEW.width / 2, 330);
+      beam.addColorStop(0, 'rgba(255,230,160,0.34)');
+      beam.addColorStop(1, 'rgba(255,230,160,0)');
+      ctx.fillStyle = beam;
+      ctx.beginPath();
+      ctx.moveTo(sx - 16, 96); ctx.lineTo(sx + 16, 96);
+      ctx.lineTo(VIEW.width / 2 + 190, 340); ctx.lineTo(VIEW.width / 2 - 190, 340);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath(); ctx.arc(sx, 96, 10, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffe6b0'; ctx.fill();
+    }
+  }
   // Clubhouse sign over the far end — the place, named big.
+  const signName = isFinal ? 'THE LONG HOUSE · THE FINAL' : rink.name;
   ctx.font = `700 30px ${FONT}`;
-  const signW = ctx.measureText(rink.name).width + 64;
-  panel(ctx, VIEW.width / 2 - signW / 2, 98, signW, 46, shade(rink.boards, 0.9), rink.banner);
-  text(ctx, rink.name, VIEW.width / 2, 122, 30, '#fff7e6', 'center', FONT, 700);
+  const signW = ctx.measureText(signName).width + 64;
+  panel(ctx, VIEW.width / 2 - signW / 2, 98, signW, 46,
+    isFinal ? '#4a3410' : shade(rink.boards, 0.9), isFinal ? '#f2c94c' : rink.banner);
+  text(ctx, signName, VIEW.width / 2, 122, 30, '#fff7e6', 'center', FONT, 700);
   // Bunting / string lights under the sign, out to both sides.
   const bulbColours = rink.id === 'night-market' || rink.id === 'long-house'
     ? ['#f2c94c', '#e5638c', '#6fc3df', '#f4ead5'] : [rink.banner, '#f4ead5', rink.banner, '#d9d3c3'];
@@ -775,6 +795,34 @@ function drawProps(ctx, world) {
         }
         lampPost(ctx, side * 6.4, 35, 4.0, 'rgba(255,190,110,0.65)'); // torch
       });
+      // The cup itself, on a pedestal left of the house: what rink 8 is for.
+      {
+        const p = project(-6.6, 38.6);
+        const sc = p.scale;
+        box3(ctx, -6.6, 38.6, 1.1, 1.1, 1.15, ['#4a3410', '#3a2a0c', '#5c4214']);
+        const cx = p.x; const topY = p.y - 1.15 * sc;
+        // Cup bowl, stem, handles, in gold.
+        ctx.fillStyle = '#f2c94c';
+        ctx.beginPath();
+        ctx.moveTo(cx - 0.42 * sc, topY - 1.05 * sc);
+        ctx.lineTo(cx + 0.42 * sc, topY - 1.05 * sc);
+        ctx.quadraticCurveTo(cx + 0.38 * sc, topY - 0.42 * sc, cx, topY - 0.38 * sc);
+        ctx.quadraticCurveTo(cx - 0.38 * sc, topY - 0.42 * sc, cx - 0.42 * sc, topY - 1.05 * sc);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#f2c94c'; ctx.lineWidth = Math.max(2.5, 0.07 * sc);
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          ctx.arc(cx + side * 0.48 * sc, topY - 0.82 * sc, 0.17 * sc, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.fillRect(cx - 0.07 * sc, topY - 0.4 * sc, 0.14 * sc, 0.3 * sc);
+        ctx.fillRect(cx - 0.3 * sc, topY - 0.12 * sc, 0.6 * sc, 0.12 * sc);
+        const glow = ctx.createRadialGradient(cx, topY - 0.75 * sc, 2, cx, topY - 0.75 * sc, 1.1 * sc);
+        glow.addColorStop(0, 'rgba(255,220,120,0.5)');
+        glow.addColorStop(1, 'rgba(255,220,120,0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath(); ctx.arc(cx, topY - 0.75 * sc, 1.1 * sc, 0, Math.PI * 2); ctx.fill();
+      }
       // Hearth fire, right side.
       {
         const p = project(6.7, 39.5);
@@ -831,6 +879,23 @@ function drawStands(ctx, world) {
         if (p.x < -30 || p.x > VIEW.width + 30) continue;
         const s = p.scale;
         const coat = rink.crowd[Math.floor(rand() * rink.crowd.length)];
+        // Crowd reaction: on a takeout/button/steal the stands bounce
+        // and throw arms up, harder on the scoring team's side.
+        const excite = world.crowd ? world.crowd.excite : 0;
+        if (excite > 0.05) {
+          const sideBoost = world.crowd.team === 0 ? (side < 0 ? 1 : 0.45) : (side > 0 ? 1 : 0.45);
+          p.y -= Math.abs(Math.sin(world.time * 9 + y * 1.7 + row)) * 0.16 * s * excite * sideBoost;
+          if (rand() < 0.65 * excite) {
+            ctx.strokeStyle = coat;
+            ctx.lineWidth = Math.max(2, 0.05 * s);
+            ctx.beginPath();
+            ctx.moveTo(p.x - 0.14 * s, p.y - 0.34 * s);
+            ctx.lineTo(p.x - 0.3 * s, p.y - 0.78 * s);
+            ctx.moveTo(p.x + 0.14 * s, p.y - 0.34 * s);
+            ctx.lineTo(p.x + 0.3 * s, p.y - 0.78 * s);
+            ctx.stroke();
+          }
+        }
         // Body.
         ctx.beginPath();
         ctx.ellipse(p.x, p.y - 0.24 * s, 0.165 * s, 0.25 * s, 0, 0, Math.PI * 2);
@@ -853,13 +918,21 @@ function drawStands(ctx, world) {
         }
       }
     }
-    // A couple of held signs per side — big words only.
-    const signs = rink.id === 'night-market' ? ['SWEEP!', 'HURRY!']
-      : rink.id === 'long-house' ? ['SWEEP!', 'THE HOUSE!']
-        : ['SWEEP!', 'HURRY HARD!'];
+    // A couple of held signs per side — big words only. The second sign
+    // names this rink's prop; on a big moment both flip to the moment.
+    const PROP_SIGN = {
+      warehouse: 'FORKLIFT!', 'frozen-lake': 'REEDS!', 'night-market': 'NOODLES!',
+      granary: 'SILOS!', harbour: 'LIGHTHOUSE!', chapel: 'CANDLES!',
+      foundry: 'COOLING PIT!', 'long-house': 'THE CUP!',
+    };
+    const moment = world.crowd && world.crowd.excite > 0.25
+      ? { takeout: 'TAKEOUT!', button: 'BUTTON!', steal: 'STOLEN!' }[world.crowd.kind]
+      : null;
+    const signs = moment ? [moment, moment]
+      : ['SWEEP!', PROP_SIGN[rink.id] || 'HURRY HARD!'];
     signs.forEach((word, i) => {
       const p = project(side * 4.9, i === 0 ? 20 : 27.5, 1.85);
-      const w = Math.max(96, word.length * 13);
+      const w = Math.max(104, word.length * 15);
       const sx = Math.max(w / 2 + 10, Math.min(VIEW.width - w / 2 - 10, p.x));
       panel(ctx, sx - w / 2, p.y - 19, w, 38, '#f4ead5', rink.banner);
       text(ctx, word, sx, p.y + 1, 21, '#2c2118');
@@ -1609,10 +1682,10 @@ function drawBracket(ctx, world, x, y, w, h, cols = 8, names = true, anim = null
     }
     const skip = OPPONENTS[Math.min(i, OPPONENTS.length - 1)].team;
     if (names) {
-      text(ctx, RINK_SHORT[i], cx, cy + r + 17, 16, current ? '#f2c94c' : '#d7e2ee');
-      text(ctx, i === RINKS.length - 1 ? `${skip} ★` : skip, cx, cy + r + 39, 16, '#8fa3ba');
+      text(ctx, RINK_SHORT[i], cx, cy + r + 17, 17, current ? '#f2c94c' : '#d7e2ee');
+      text(ctx, i === RINKS.length - 1 ? `${skip} ★` : skip, cx, cy + r + 39, 17, '#8fa3ba');
     } else {
-      text(ctx, skip, cx, cy + r + 15, 15, current ? '#f2c94c' : '#aebfd2');
+      text(ctx, skip, cx, cy + r + 15, 16, current ? '#f2c94c' : '#aebfd2');
     }
     ctx.restore();
   });
@@ -1672,8 +1745,12 @@ function drawTopBar(ctx, world) {
   text(ctx, String(world.score[1]), VIEW.width - 118, 74, 31, '#ffffff');
   text(ctx, `END ${Math.min(world.end, world.endsTotal)} OF ${world.endsTotal}`, VIEW.width / 2, 41, 28, '#ffffff');
   const hammerTeam = world.hammer === 0 ? 'YOUR HAMMER' : `${opp.team} HAMMER`;
-  text(ctx, `${hammerTeam} · ${world.endsTotal === 4 ? 'QUICK' : 'CUP'} · TABLE ${ordinal(world.cupPosition())} OF 7 · RINK ${world.rinkIndex + 1}/8`,
-    VIEW.width / 2, 72, 20, '#f2c94c');
+  const rematches = world.rematchCount ? world.rematchCount() : 0;
+  const finalTag = world.rinkIndex >= RINKS.length - 1 ? 'THE FINAL · ' : '';
+  const rematchTag = rematches > 0
+    ? ` · REMATCH ${rematches + 1} · ${opp.team} +${Math.min(6, rematches * 2)}% SHARPER` : '';
+  text(ctx, `${finalTag}${hammerTeam} · ${world.endsTotal === 4 ? 'QUICK' : 'CUP'} · TABLE ${ordinal(world.cupPosition())} OF 7 · RINK ${world.rinkIndex + 1}/8${rematchTag}`,
+    VIEW.width / 2, 72, rematchTag ? 18 : 20, '#f2c94c');
   for (let team = 0; team < 2; team += 1) {
     const left = MATCH.stonesPerEnd - world.thrown[team];
     const baseX = team === 0 ? 215 : VIEW.width - 215;
@@ -1773,7 +1850,7 @@ function drawEndPanel(ctx, world) {
       ctx.strokeStyle = st.name === s.shotName ? '#f2c94c' : '#ffffff';
       ctx.lineWidth = st.name === s.shotName ? 3.5 : 1.6; ctx.stroke();
     }
-    text(ctx, 'final house', cx, hy + 78, 15, '#aebfd2', 'center', FONT_UI, 600);
+    text(ctx, 'final house', cx, hy + 78, 16, '#aebfd2', 'center', FONT_UI, 600);
   }
   const gy = y + 206;
   text(ctx, 'LONG HOUSE CUP', x + 216, gy, 23, '#f2c94c', 'center', FONT, 700);
@@ -1800,7 +1877,7 @@ function drawEndPanel(ctx, world) {
     panel(ctx, bx, y + h - 104, bw, 52, 'rgba(22,34,48,0.95)', 'rgba(255,255,255,0.25)');
     text(ctx, m.b === 'BYE' ? `${m.a} BYE` : `${m.a} ${m.aPts}–${m.bPts} ${m.b}`,
       bx + bw / 2, y + h - 90, 19, '#ffffff');
-    text(ctx, rinkShort(m.rink), bx + bw / 2, y + h - 66, 16, '#8fa3ba', 'center', FONT_UI, 600);
+    text(ctx, rinkShort(m.rink), bx + bw / 2, y + h - 66, 17, '#8fa3ba', 'center', FONT_UI, 600);
   });
   const nextText = world.end >= world.endsTotal
     ? 'final count coming up'
@@ -1808,7 +1885,8 @@ function drawEndPanel(ctx, world) {
   text(ctx, nextText, VIEW.width / 2, y + h - 26, 19, '#f2c94c', 'center', FONT_UI, 700);
 }
 
-export const ORDER_BUTTON = { x: 40, y: VIEW.height - 154, w: 586, h: 58 };
+export const ORDER_BUTTON = { x: 40, y: VIEW.height - 144, w: 586, h: 52 };
+export const RESET_BUTTON = { x: 884, y: 140, w: 176, h: 46 };
 export const PACE_BUTTONS = [
   { x: 250, y: 472, w: 380, h: 54 },
   { x: 650, y: 472, w: 380, h: 54 },
@@ -1873,11 +1951,15 @@ function drawAim(ctx, world) {
     50, VIEW.height - 266, 20, '#c8d4e2', 'left', FONT_UI, 600);
   const cond = world.iceCondition();
   text(ctx, `ICE: ${world.conditionLabel()} — ${cond.effect}`,
-    50, VIEW.height - 236, 19, '#9fd8f2', 'left', FONT_UI, 700);
+    50, VIEW.height - 244, 19, '#9fd8f2', 'left', FONT_UI, 700);
+  // The hammer, priced: what this throw does to the last stone.
+  const hc = world.hammerContext(0);
+  text(ctx, `${hc.who} · ${hc.price}`, 50, VIEW.height - 216, 20,
+    hc.mine ? '#8fe3a8' : '#ffb3a3', 'left', FONT_UI, 800);
   text(ctx, `SAVE ICE  ${outcome(fc)} — lane stays rough`,
-    50, VIEW.height - 202, 22, '#ffffff', 'left', FONT_UI, 700);
+    50, VIEW.height - 186, 22, '#ffffff', 'left', FONT_UI, 700);
   text(ctx, `SWEEP  ${gain >= 0.1 ? `+${gain.toFixed(1)} m → ` : ''}${outcome(fcSweep)} — road for ${opp.team}`,
-    50, VIEW.height - 172, 22, '#f2c94c', 'left', FONT_UI, 700);
+    50, VIEW.height - 158, 22, '#f2c94c', 'left', FONT_UI, 700);
   // Stone order, priced by wear: swap the next two stones before throwing.
   // The forecast below is the swapped stone on the same aim, so the choice
   // is numbers, not vibes: battered now / polished for the hammer, or not.
@@ -1887,14 +1969,14 @@ function drawAim(ctx, world) {
     const nextLabel = world.wearLabel(next.name);
     const fcNext = world.forecast(world.aim.angle, world.aim.power, world.aim.curl, { def: next });
     panel(ctx, ob.x, ob.y, ob.w, ob.h, 'rgba(38,52,72,0.97)', 'rgba(242,201,76,0.65)');
-    text(ctx, `⇄ Q / CLICK SWAP: ${next.name} ${nextLabel} NOW · SAVE ${def.name} ${wearLabel}`,
-      ob.x + ob.w / 2, ob.y + 20, 20, '#f2c94c');
+    text(ctx, `⇄ Q / TAP SWAP: ${next.name} ${nextLabel} NOW · SAVE ${def.name} ${wearLabel}`,
+      ob.x + ob.w / 2, ob.y + 17, 20, '#f2c94c');
     text(ctx, `swapped forecast: ${outcome(fcNext)} · ${def.name} waits ${world.thrown[0] >= 4 ? 'for the hammer' : 'one throw'}`,
-      ob.x + ob.w / 2, ob.y + 45, 18, '#c8d4e2', 'center', FONT_UI, 600);
+      ob.x + ob.w / 2, ob.y + 40, 18, '#c8d4e2', 'center', FONT_UI, 600);
   } else {
     panel(ctx, ob.x, ob.y, ob.w, ob.h, 'rgba(24,32,44,0.95)', 'rgba(255,255,255,0.22)');
-    text(ctx, `LAST STONE — ${def.name} ${wearLabel} CARRIES IT`, ob.x + ob.w / 2, ob.y + 20, 20, '#ffffff');
-    text(ctx, 'no swap left this end', ob.x + ob.w / 2, ob.y + 45, 18, '#8fa3ba', 'center', FONT_UI, 600);
+    text(ctx, `LAST STONE — ${def.name} ${wearLabel} CARRIES IT`, ob.x + ob.w / 2, ob.y + 17, 20, '#ffffff');
+    text(ctx, 'no swap left this end', ob.x + ob.w / 2, ob.y + 40, 18, '#8fa3ba', 'center', FONT_UI, 600);
   }
   const table = world.standings();
   const pos = world.cupPosition();
@@ -1919,7 +2001,17 @@ function drawAim(ctx, world) {
   grad.addColorStop(1, '#e5534b');
   ctx.fillStyle = grad;
   ctx.fillRect(mx, my + mh - fillH, 32, fillH);
-  text(ctx, 'HOLD', mx + 16, my + mh + 24, 16, '#8fa3ba', 'center', FONT_UI, 700);
+  text(ctx, 'HOLD', mx + 16, my + mh + 24, 17, '#8fa3ba', 'center', FONT_UI, 700);
+  // Touch curl buttons (mouse/keyboard A/D still work): the selected
+  // side is gold, same price as the keyboard — rotation direction.
+  for (const b of CURL_BUTTONS) {
+    const selected = world.aim.curl === b.curl;
+    panel(ctx, b.x, b.y, b.w, b.h,
+      selected ? 'rgba(120,84,10,0.97)' : 'rgba(24,32,44,0.92)',
+      selected ? '#f2c94c' : 'rgba(255,255,255,0.35)');
+    text(ctx, b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, 22,
+      selected ? '#ffffff' : '#aebfd2');
+  }
 }
 
 // ---- screens ------------------------------------------------------------------
@@ -1947,7 +2039,14 @@ function drawTitle(ctx, world) {
     text(ctx, `${pace.key} · ${pace.label}${selected ? ' ✓' : ''}`,
       b.x + b.w / 2, b.y + b.h / 2 + 1, 24, selected ? '#ffffff' : '#aebfd2');
   });
-  text(ctx, 'ENTER OR CLICK TO PLAY · Q SWAPS STONES · M MUTES', VIEW.width / 2, 554, 21, '#ffffff');
+  text(ctx, world.rinkIndex >= RINKS.length - 1
+    ? 'THE FINAL · ENTER OR TAP TO PLAY · Q SWAPS · M MUTES'
+    : 'ENTER OR TAP TO PLAY · Q SWAPS STONES · M MUTES', VIEW.width / 2, 554, 21, '#ffffff');
+  // Explicit cup reset (saved progress is otherwise kept across reloads).
+  panel(ctx, RESET_BUTTON.x, RESET_BUTTON.y, RESET_BUTTON.w, RESET_BUTTON.h,
+    'rgba(24,32,44,0.95)', 'rgba(255,255,255,0.4)');
+  text(ctx, 'RESET CUP (R)', RESET_BUTTON.x + RESET_BUTTON.w / 2,
+    RESET_BUTTON.y + RESET_BUTTON.h / 2 + 1, 19, '#ffb3a3');
   // The eight rinks as a drawn champion path, under the title card.
   panel(ctx, 64, 592, VIEW.width - 128, 184, 'rgba(14,20,28,0.92)', 'rgba(242,201,76,0.45)');
   text(ctx, 'THE EIGHT RINKS — WIN TO ADVANCE, THE ICEMAN WAITS AT THE END',
@@ -1966,6 +2065,40 @@ function drawOver(ctx, world) {
   text(ctx, world.cup.champion ? 'CUP CHAMPION'
     : tied ? 'HONOURS EVEN' : won ? 'THE HOUSE IS YOURS' : `${opp.team} TAKES THE HOUSE`,
   VIEW.width / 2, 148, 46, won ? '#f2c94c' : '#ffffff', 'center', FONT, 700);
+  if (world.cup.champion) {
+    // The cup, giant, with deterministic confetti — champion flow only.
+    const cx = 1012; const topY = 262;
+    const rand = makeRandom(20261229);
+    const colours = ['#f2c94c', '#e5638c', '#6fc3df', '#8fe3a8', '#f4ead5'];
+    for (let i = 0; i < 90; i += 1) {
+      const fx = 240 + rand() * (VIEW.width - 480);
+      const fy = 110 + ((rand() * 460 + world.time * (26 + rand() * 30)) % 460);
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.rotate(rand() * Math.PI + world.time * 2);
+      ctx.fillStyle = colours[i % colours.length];
+      ctx.fillRect(-7, -3, 14, 6);
+      ctx.restore();
+    }
+    const glow = ctx.createRadialGradient(cx, topY - 52, 4, cx, topY - 52, 130);
+    glow.addColorStop(0, 'rgba(255,220,120,0.55)');
+    glow.addColorStop(1, 'rgba(255,220,120,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(cx, topY - 52, 130, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#f2c94c';
+    ctx.beginPath();
+    ctx.moveTo(cx - 52, topY - 108); ctx.lineTo(cx + 52, topY - 108);
+    ctx.quadraticCurveTo(cx + 46, topY - 30, cx, topY - 24);
+    ctx.quadraticCurveTo(cx - 46, topY - 30, cx - 52, topY - 108);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#f2c94c'; ctx.lineWidth = 9;
+    for (const side of [-1, 1]) {
+      ctx.beginPath(); ctx.arc(cx + side * 60, topY - 82, 21, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.fillRect(cx - 9, topY - 26, 18, 34);
+    ctx.fillRect(cx - 38, topY + 6, 76, 14);
+    text(ctx, '★', cx, topY - 70, 34, '#7a5410');
+  }
   text(ctx, `${world.score[0]} — ${world.score[1]}`, VIEW.width / 2, 212, 72, '#ffffff', 'center', FONT, 700);
   text(ctx, `YOU vs ${opp.name} · ${world.rink.name} · ${world.endsTotal} ends`, VIEW.width / 2, 258, 22, '#aebfd2', 'center', FONT_UI, 600);
   text(ctx, 'LONG HOUSE CUP', 366, 292, 22, '#f2c94c', 'center', FONT, 700);
@@ -2087,7 +2220,19 @@ export function render(ctx, world, screen) {
       VIEW.width - 238, 166, 19, '#c8d4e2', 'center', FONT_UI, 600);
     }
     text(ctx, world.fastForward ? 'FAST-FORWARDING…' : 'ENTER = FAST-FORWARD',
-      VIEW.width - 238, 194, 16, '#8fa3ba', 'center', FONT_UI, 700);
+      VIEW.width - 238, 194, 17, '#8fa3ba', 'center', FONT_UI, 700);
+    if (s.team === 0) {
+      // Big touch SWEEP button: hold with a second finger (or mouse).
+      // Gold while sweeping — the road price is in the panel above.
+      const b = SWEEP_BUTTON;
+      panel(ctx, b.x, b.y, b.w, b.h,
+        sweeping ? 'rgba(140,96,10,0.97)' : 'rgba(24,32,44,0.94)',
+        sweeping ? '#f2c94c' : 'rgba(255,255,255,0.45)');
+      text(ctx, sweeping ? 'SWEEPING!' : 'HOLD TO SWEEP', b.x + b.w / 2, b.y + 44, 34,
+        sweeping ? '#ffffff' : '#f2c94c');
+      text(ctx, 'farther now · road stays', b.x + b.w / 2, b.y + 86, 19,
+        '#e8dcc2', 'center', FONT_UI, 600);
+    }
   }
 }
 

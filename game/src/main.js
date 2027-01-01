@@ -5,7 +5,8 @@
 import { OPPONENTS, PACES, RINKS, STEP, VIEW } from './config.js';
 import { Input } from './input.js';
 import {
-  ORDER_BUTTON, PACE_BUTTONS, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, TUTORIAL_SKIP, render,
+  ORDER_BUTTON, PACE_BUTTONS, RESET_BUTTON, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE,
+  TUTORIAL_SKIP, render,
 } from './render.js';
 import { stageShot } from './shots.js';
 import { Sound } from './sound.js';
@@ -27,7 +28,56 @@ let paceEnds = 6; // CUP by default; QUICK is 4
 let world = new World(seed, rinkIndex, opponentIndex, cup, paceEnds);
 let screen = SCREEN_TITLE;
 
-const shot = params.get('shot');
+// Cup persistence: the table, rink, pace and rematch counts survive a
+// reload (localStorage). ?shot= staging ignores storage entirely so
+// dossier frames stay deterministic; headless/private-mode failures
+// are swallowed — the cup just lives in memory.
+const SAVE_KEY = 'longhouse-cup-v1';
+const shotParam = params.get('shot');
+function loadCup() {
+  if (shotParam) return null;
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data || !Array.isArray(data.entries) || data.entries.length !== 7) return null;
+    return data;
+  } catch { return null; }
+}
+function saveCup() {
+  if (shotParam) return;
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify({
+      entries: cup.entries, champion: cup.champion,
+      tutorialDone: cup.tutorialDone, rematches: cup.rematches || {},
+      rinkIndex, opponentIndex, paceEnds, matchCount,
+    }));
+  } catch { /* storage unavailable: play on in memory */ }
+}
+function resetCup() {
+  const tutorialDone = cup.tutorialDone;
+  cup = createCup();
+  cup.tutorialDone = tutorialDone;
+  rinkIndex = 0; opponentIndex = 0; matchCount = 0;
+  world = new World(seed, rinkIndex, opponentIndex, cup, paceEnds);
+  try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ }
+  saveCup();
+}
+const saved = loadCup();
+if (saved && !params.get('rink')) {
+  cup.entries = saved.entries;
+  cup.champion = !!saved.champion;
+  cup.tutorialDone = !!saved.tutorialDone;
+  cup.rematches = saved.rematches || {};
+  rinkIndex = Math.max(0, Math.min(RINKS.length - 1, saved.rinkIndex || 0));
+  opponentIndex = Math.max(0, Math.min(OPPONENTS.length - 1, saved.opponentIndex || 0));
+  paceEnds = saved.paceEnds === 4 ? 4 : 6;
+  matchCount = saved.matchCount || 0;
+  world = new World(seed + rinkIndex * 31 + matchCount * 101,
+    rinkIndex, opponentIndex, cup, paceEnds);
+}
+
+const shot = shotParam;
 if (shot) {
   if (shot === 'rink' && !params.get('rink')) {
     rinkIndex = 2; opponentIndex = 2;
@@ -48,6 +98,8 @@ window.addEventListener('keydown', (event) => {
 window.__longhouse = {
   get world() { return world; },
   get screen() { return screen; },
+  get cup() { return cup; },
+  saveCup, resetCup,
 };
 
 function fitCanvas() {
@@ -72,6 +124,7 @@ function announce() {
 let last = performance.now();
 let accumulator = 0;
 let announcedPhase = '';
+let saveTimer = 1.5;
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -83,6 +136,13 @@ function frame(now) {
   const inRect = (r) => input.mouseX >= r.x && input.mouseX <= r.x + r.w
     && input.mouseY >= r.y && input.mouseY <= r.y + r.h;
   if (screen === SCREEN_TITLE) {
+    // Explicit reset: R or the RESET CUP button wipes the saved cup.
+    if (input.takePressed('r')
+      || (input.pressed.has('pointer') && inRect(RESET_BUTTON))) {
+      resetCup();
+      input.cancelHold();
+      input.clearPressed();
+    }
     // 1/2 or clicking a pace button chooses; ENTER / other click plays.
     let chosePace = false;
     PACES.forEach((pace, i) => {
@@ -95,9 +155,17 @@ function frame(now) {
     if (chosePace) {
       paceEnds = chosePace.ends;
       world.endsTotal = paceEnds;
+      saveCup();
       input.clearPressed();
     } else if (input.takePressed('enter') || input.takePressed('pointer')) {
       screen = SCREEN_PLAY;
+      if (world.introPending) {
+        world.introPending = false;
+        world.pushBanner('THE FINAL — THE ICEMAN',
+          `rink 8 of 8 · he has read every road you swept${world.rematchCount() ? ` · rematch ${world.rematchCount() + 1}: sharper still` : ''}`, 1, 3.6);
+      }
+      saveCup();
+      input.cancelHold(); // the click that starts is not a throw
       input.clearPressed();
     }
   } else if (world.phase === PHASE_OVER) {
@@ -115,11 +183,24 @@ function frame(now) {
         rinkIndex = (rinkIndex + 1) % RINKS.length;
         opponentIndex = Math.min(rinkIndex, OPPONENTS.length - 1);
       }
-      // A loss or a tie is a rematch on the same rink against the same skip.
+      // A loss or a tie is a rematch on the same rink against the same
+      // skip — and the skip reads your ice better each time (+skill,
+      // shown on the HUD).
+      if (!cup.champion && world.score[0] <= world.score[1]) {
+        cup.rematches = cup.rematches || {};
+        cup.rematches[rinkIndex] = (cup.rematches[rinkIndex] || 0) + 1;
+      }
       matchCount += 1;
       world = new World(seed + rinkIndex * 31 + matchCount * 101,
         rinkIndex, opponentIndex, cup, paceEnds);
       screen = SCREEN_PLAY;
+      if (world.introPending) {
+        world.introPending = false;
+        world.pushBanner('THE FINAL — THE ICEMAN',
+          `rink 8 of 8 · he has read every road you swept${world.rematchCount() ? ` · rematch ${world.rematchCount() + 1}: sharper still` : ''}`, 1, 3.6);
+      }
+      saveCup();
+      input.cancelHold();
       input.clearPressed();
     }
   } else if (!cup.tutorialDone && !shot
@@ -135,6 +216,7 @@ function frame(now) {
   } else if (world.phase === PHASE_END && !shot) {
     if (input.takePressed('enter') || input.takePressed('pointer')) {
       world.nextEnd();
+      input.cancelHold(); // continuing is not a throw either
       input.clearPressed();
     }
   } else if (world.phase === PHASE_AIM && !shot) {
@@ -165,12 +247,19 @@ function frame(now) {
     accumulator -= STEP;
     if (screen === SCREEN_PLAY && !shot) {
       const sweeping = world.phase === PHASE_SLIDE
-        && (input.sweepKey || input.holding);
+        && (input.sweepKey || input.holding || input.sweepTouch);
       world.step(STEP, { sweep: sweeping });
     } else if (screen === SCREEN_TITLE || screen === SCREEN_OVER) {
       world.time += STEP; // banner/crowd/bracket-unlock animation only
     }
   }
+
+  input.sweepArmed = screen === SCREEN_PLAY && world.phase === PHASE_SLIDE
+    && world.moving && world.moving.team === 0;
+  input.curlArmed = screen === SCREEN_PLAY && world.phase === PHASE_AIM;
+  // Persist cup points as they move (throttled; cheap JSON compare).
+  saveTimer -= dt;
+  if (saveTimer <= 0) { saveTimer = 1.5; saveCup(); }
 
   if (world.phase !== announcedPhase) {
     announcedPhase = world.phase;

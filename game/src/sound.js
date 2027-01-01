@@ -146,6 +146,7 @@ export class Sound {
           this.cue('end', ev.strength);
         } else if (ev.type === 'unlock' || ev.type === 'swap') this.cue(ev.type, ev.strength);
         else if (ev.type === 'throw') this.crowdSwell = Math.min(1, this.crowdSwell + 0.15);
+        else if (ev.type === 'crowd') this.crowdSwell = Math.min(1, this.crowdSwell + ev.strength * 0.9);
       }
     }
     if (!this.ctx) return;

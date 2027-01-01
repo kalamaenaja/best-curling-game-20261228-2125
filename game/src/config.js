@@ -143,13 +143,13 @@ export const STONES = [
 export const OPPONENTS = [
   {
     name: 'MABEL VOSS', team: 'VOSS', colour: '#1f5fa8', style: 'highway',
-    skill: 0.42, aggression: 0.4,
+    skill: 0.37, aggression: 0.4,
     line: 'She sweeps a motorway down the middle and lives on it.',
     outfit: { coat: '#274b73', hat: 'cap', scarf: '#f2c94c', skin: '#e8b48c', hair: '#5a3a22' },
   },
   {
     name: 'OLD PETTER', team: 'PETTER', colour: '#1f5fa8', style: 'keeper',
-    skill: 0.5, aggression: 0.35,
+    skill: 0.47, aggression: 0.35,
     line: 'He guards the rough ice like it owes him money.',
     outfit: { coat: '#4a4238', hat: 'flat', scarf: '#a33b2e', skin: '#d99e73', hair: '#cfcfcf' },
   },
