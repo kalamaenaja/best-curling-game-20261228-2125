@@ -5,7 +5,7 @@
 import { OPPONENTS, PACES, RINKS, STEP, VIEW } from './config.js';
 import { Input } from './input.js';
 import {
-  ORDER_BUTTON, PACE_BUTTONS, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, render,
+  ORDER_BUTTON, PACE_BUTTONS, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, TUTORIAL_SKIP, render,
 } from './render.js';
 import { stageShot } from './shots.js';
 import { Sound } from './sound.js';
@@ -107,7 +107,9 @@ function frame(now) {
     });
     if (input.takePressed('enter') || input.takePressed('pointer')) {
       if (cup.champion) {
+        const tutorialDone = cup.tutorialDone;
         cup = createCup();
+        cup.tutorialDone = tutorialDone;
         rinkIndex = 0; opponentIndex = 0;
       } else if (world.score[0] > world.score[1]) {
         rinkIndex = (rinkIndex + 1) % RINKS.length;
@@ -120,6 +122,12 @@ function frame(now) {
       screen = SCREEN_PLAY;
       input.clearPressed();
     }
+  } else if (!cup.tutorialDone && !shot
+    && (input.takePressed('t')
+      || (input.pressed.has('pointer') && inRect(TUTORIAL_SKIP)))) {
+    cup.tutorialDone = true;
+    input.cancelHold();
+    input.clearPressed();
   } else if ((world.phase === PHASE_SLIDE || world.phase === 'ai') && !shot
     && input.takePressed('enter')) {
     world.fastForward = true;
@@ -140,12 +148,14 @@ function frame(now) {
     world.aim.angle = input.aimAngle();
     world.aim.curl = input.curl;
     if (input.holding) {
+      if (!cup.tutorialDone && cup.tutorialStage === 0) cup.tutorialStage = 1;
       input.holdTime += dt;
       // Weight oscillates while held so timing is the skill.
       const t = input.holdTime % 2.4;
       world.aim.power = t < 1.2 ? 0.25 + (t / 1.2) * 0.75 : 1 - ((t - 1.2) / 1.2) * 0.75;
     }
     if (input.takePressed('release')) {
+      if (!cup.tutorialDone) cup.tutorialStage = 2;
       world.playerThrow();
       input.clearPressed();
     }
@@ -157,8 +167,8 @@ function frame(now) {
       const sweeping = world.phase === PHASE_SLIDE
         && (input.sweepKey || input.holding);
       world.step(STEP, { sweep: sweeping });
-    } else if (screen === SCREEN_TITLE) {
-      world.time += STEP; // banner/crowd animation only
+    } else if (screen === SCREEN_TITLE || screen === SCREEN_OVER) {
+      world.time += STEP; // banner/crowd/bracket-unlock animation only
     }
   }
 

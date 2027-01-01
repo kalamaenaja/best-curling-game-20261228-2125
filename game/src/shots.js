@@ -72,6 +72,7 @@ function place(world, team, stoneIndex, x, y) {
 
 export function stageShot(name, world) {
   world.snapCamera = true; // staged frame gets its final framing at once
+  world.tutorialOff = true; // screenshots are never onboarding
   if (name === 'takeout') {
     // A full house at the foundry, then the takeout that clears it —
     // mid-collision frame, impact starburst still up.
@@ -117,10 +118,11 @@ export function stageShot(name, world) {
   }
 
   if (name === 'rink') {
-    // The Granary, mid-cup: Greta to throw, cup table on the left, and she
+    // Harbour ice, mid-cup: Greta to throw, cup table on the left, and she
     // refuses the road you built in end 2 — she remembers it, and steers off.
-    world.rink = RINKS[3]; // THE GRANARY
-    world.rinkIndex = 3;
+    // End 3 at the harbour is crosswind: the streaks are the condition.
+    world.rink = RINKS[4]; // HARBOUR ICE
+    world.rinkIndex = 4;
     world.opponent = OPPONENTS[4]; // GRETA AHL, keeper
     world.opponentIndex = 4;
     world.end = 2;
@@ -139,8 +141,8 @@ export function stageShot(name, world) {
       { end: 2, title: 'YOU STOLE END 2', detail: 'scored 2 without the hammer', team: 0 },
     ];
     world.cup.parallel = [
-      { a: 'VOSS', b: 'PETTER', aPts: 1, bPts: 0, rink: RINKS[4].name },
-      { a: 'LIND', b: 'HALE', aPts: 0, bPts: 2, rink: RINKS[5].name },
+      { a: 'VOSS', b: 'PETTER', aPts: 1, bPts: 0, rink: RINKS[5].name },
+      { a: 'LIND', b: 'HALE', aPts: 0, bPts: 2, rink: RINKS[6].name },
       { a: 'ICEMAN', b: 'BYE', aPts: 0, bPts: 0, rink: 'scouting' },
     ];
     world.thrown = [2, 2];

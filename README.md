@@ -44,9 +44,24 @@ story ledger keeps the steals, road thefts, guards held, swaps, and
 biggest hits by name. Procedural sound throughout: brush, granite rumble,
 clack, crowd, end and cup-unlock cues, kept at conservative gains.
 
+Every end also has one named ice condition, rotating predictably per
+rink and announced on a banner and a chip: frost grabs and bends, heavy
+ice eats weight, a glossy wet patch before the house runs slick and
+straight, crosswind on the lake and harbour pushes every stone sideways
+(and flips direction when it returns). The condition is physics, and the
+forecast — yours and the skips' — already includes it. The skips solve
+their throws with that same forecast, so skill shows up as execution
+error, not memorised weight: the early skips spray, the ICEMAN on the
+last three rinks gets sharper each time you meet him. Each end panel
+names the SHOT OF THE END from the throws that actually happened, with
+the final house drawn beside it; winning sends your YOU tag travelling
+up the champion-path ladder to the newly unlocked rink. Your first
+throw is taught in place — aim, weight, then the sweep/save fork —
+skippable with T, and never shown again in the cup run.
+
 Mouse aims, hold and release sets weight, A/D sets curl, hold SPACE to
 sweep, Q swaps stones, 1/2 picks QUICK or CUP on the title screen, ENTER
-fast-forwards, M mutes.
+fast-forwards, T skips the tutorial, M mutes.
 
 ## Run it
 

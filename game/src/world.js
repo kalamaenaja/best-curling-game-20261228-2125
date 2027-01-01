@@ -2,7 +2,7 @@
 // The wear grid is the heart of the game — sweeping writes slickness into the ice,
 // and every later stone, yours or theirs, reads what was written.
 
-import { MATCH, OPPONENTS, PHYSICS, RINKS, SHEET, STONES, WEAR } from './config.js';
+import { CONDITIONS, MATCH, OPPONENTS, PHYSICS, RINKS, SHEET, STONES, WEAR } from './config.js';
 import { makeRandom } from './random.js';
 
 export const PHASE_AIM = 'aim'; // player choosing line/weight/curl
@@ -24,6 +24,8 @@ export function createCup() {
     name: 'LONG HOUSE CUP',
     round: 1, // rink number in the cup run
     champion: false,
+    tutorialDone: false, // first-match onboarding, once per cup run
+    tutorialStage: 0, // 0 aim, 1 weight, 2 sweep/save fork
     lastParallel: '',
     parallel: [], // [{a, b, aPts, bPts, rink}] other rinks, this end
     entries: [
@@ -82,6 +84,8 @@ export class World {
     this.roadMemory = []; // {team, lane, end, cells}
     this.rivalry = { roadsStolen: [0, 0], guardsHeld: [0, 0], steals: [0, 0], biggestHit: null };
     this.lastEndSummary = null;
+    this.endEvents = []; // named shots this end, for SHOT OF THE END
+    this.unlockAnim = null; // {from, to, t0} champion-path animation
     // Throwing order per team (indices into that team's six stones). The
     // player may swap the next two stones before a throw; skips do it too.
     this.order = [[0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 4, 5]];
@@ -260,6 +264,25 @@ export class World {
     return n ? sum / n : 0;
   }
 
+  /**
+   * The named ice condition for this end. Rotates predictably through the
+   * rink's list; crosswind flips direction each time it returns, so the
+   * forecast (which runs the same physics) is the way to read it.
+   */
+  iceCondition(end = this.end) {
+    const list = this.rink.conditions || ['still'];
+    const base = CONDITIONS[list[(end - 1) % list.length]] || CONDITIONS.still;
+    if (base.id !== 'crosswind') return base;
+    const visits = Math.floor((end - 1) / list.length);
+    const dir = visits % 2 === 0 ? 1 : -1;
+    return { ...base, wind: base.wind * dir, windDir: dir };
+  }
+
+  conditionLabel(end = this.end) {
+    const c = this.iceCondition(end);
+    return c.id === 'crosswind' ? `${c.name} ${c.windDir > 0 ? '→' : '←'}` : c.name;
+  }
+
   // ---- match flow --------------------------------------------------------
 
   startEnd() {
@@ -267,6 +290,7 @@ export class World {
     for (const s of this.stones) { s.live = false; }
     this.stones = [];
     this.thrown = [0, 0];
+    this.endEvents = [];
     this.moving = null;
     this.phaseTime = 0;
     // Team without hammer throws first.
@@ -360,6 +384,18 @@ export class World {
       if (slick > 0.45) wear.polish = Math.min(1, wear.polish + dt * 0.008);
       if (slick < -0.15) wear.scratch = Math.min(1, wear.scratch + dt * 0.016);
     }
+    // Named ice condition: frost/heavy change friction and curl everywhere,
+    // the wet patch only inside its glossy ellipse, crosswind pushes
+    // sideways for the whole slide. Forecast runs this same code, so the
+    // priced fork already includes the condition.
+    const cond = this.iceCondition();
+    friction *= cond.friction;
+    let condCurl = cond.curl;
+    if (cond.patch) {
+      const p = cond.patch;
+      const nd = ((s.x - p.x) / p.rx) ** 2 + ((s.y - p.y) / p.ry) ** 2;
+      if (nd < 1) { friction *= p.friction; condCurl *= p.curl; }
+    }
     const swept = this.brush.active && this.brush.team === s.team
       && Math.abs(this.brush.x - s.x) < 0.55
       && this.brush.y > s.y - 0.2 && this.brush.y < s.y + 1.6;
@@ -373,8 +409,10 @@ export class World {
     let curlAccel = PHYSICS.curlRate * s.spin * (0.35 + 0.65 * Math.min(1, 1.6 / (speed + 0.4)));
     curlAccel *= 1 - WEAR.curlCut * Math.max(0, slick);
     curlAccel *= 1 + 0.38 * wear.chip + 0.12 * wear.scratch - 0.16 * wear.polish;
+    curlAccel *= condCurl;
     if (swept) curlAccel *= 1 - PHYSICS.sweepCurlCut;
     const ux = s.vx / speed; const uy = s.vy / speed;
+    if (cond.wind) s.vx += cond.wind * dt;
     s.vx += (-uy * curlAccel) * dt;
     s.vy += (ux * curlAccel) * dt;
     const decel = Math.min(speed, friction * dt);
@@ -405,11 +443,16 @@ export class World {
         const along = rvx * nx + rvy * ny;
         if (along >= 0) continue;
         const ma = a.def.kg; const mb = b.def.kg;
+        // Who hit whom is decided BEFORE the impulse: after a glancing hit
+        // the shooter keeps its speed and the victim crawls, so post-hit
+        // speeds label the victim as the hitter (wrong banner, wrong chip).
+        const speedBeforeA = Math.hypot(a.vx, a.vy);
+        const speedBeforeB = Math.hypot(b.vx, b.vy);
         const impulse = (-(1 + PHYSICS.restitution) * along) / (1 / ma + 1 / mb);
         a.vx -= (impulse / ma) * nx; a.vy -= (impulse / ma) * ny;
         b.vx += (impulse / mb) * nx; b.vy += (impulse / mb) * ny;
         a.moving = true; b.moving = true;
-        const hitter = Math.hypot(a.vx, a.vy) > Math.hypot(b.vx, b.vy) ? b : a;
+        const hitter = speedBeforeA > speedBeforeB ? a : b;
         const victim = hitter === a ? b : a;
         // One contact, one chip: pairs stay overlapped for several steps,
         // so damage/sound are rate-limited per stone.
@@ -464,6 +507,7 @@ export class World {
     this.scanRoadMemory();
     const shot = this.moving;
     if (shot) this.reportShot(shot, thrownTotal);
+    if (shot && shot.team === 0 && this.cup.tutorialStage >= 2) this.cup.tutorialDone = true;
     this.moving = null;
     this.brush.active = false;
     this.fastForward = false;
@@ -525,7 +569,15 @@ export class World {
       title = `${s.def.name} IS GONE`;
       sub = s.y < SHEET.hogY ? 'short of the hog line' : 'through the house and out the back';
     }
-    if (title) this.pushBanner(title, sub, s.team, 3.2);
+    if (title) {
+      this.pushBanner(title, sub, s.team, 3.2);
+      // Rank the shot for SHOT OF THE END: removals and buttons beat
+      // guards, road thefts beat plain draws, wear context breaks ties.
+      const rank = s.hit.length * 3 + (inHouse && dist < 0.45 ? 4 : 0)
+        + ((s.rodeOther || 0) > 4 ? 2.5 : 0) + (s.guard ? 1.2 : 0)
+        + (inHouse ? 1 : 0) + (this.wearLabel(s.def.name) === 'CHIPPED' ? 0.6 : 0);
+      this.endEvents.push({ team: s.team, name: s.def.name, title, sub, rank });
+    }
   }
 
   roadOwner(s) {
@@ -611,7 +663,14 @@ export class World {
     const sub = inHouse.length > 0
       ? `${inHouse[0].s.def.name} was shot stone · score ${this.score[0]}–${this.score[1]}`
       : `nobody in the house · score ${this.score[0]}–${this.score[1]}`;
-    this.lastEndSummary = { title, sub, points, team: scorer === 0 ? 0 : 1 };
+    const highlight = [...this.endEvents].sort((a, b) => b.rank - a.rank)[0] || null;
+    this.lastEndSummary = {
+      title, sub, points, team: scorer === 0 ? 0 : 1, highlight,
+      house: this.stones.filter((s) => s.live
+        && Math.hypot(s.x, s.y - SHEET.teeY) <= SHEET.houseR + 0.6)
+        .map((s) => ({ team: s.team, name: s.def.name, x: s.x, y: s.y })),
+      shotName: inHouse.length ? inHouse[0].s.def.name : null,
+    };
     this.addLedger(title, sub, scorer === 0 ? 0 : 1);
     if (!this.staging) this.sfx.push({ type: 'end', strength: scorer === 0 ? 1 : 0.4 });
     this.phase = PHASE_END;
@@ -631,6 +690,7 @@ export class World {
         if (this.score[0] > this.score[1]) {
           you.pts += 3; you.wins += 1;
           if (this.rinkIndex >= RINKS.length - 1) this.cup.champion = true;
+          else this.unlockAnim = { from: this.rinkIndex, to: this.rinkIndex + 1, t0: this.time };
           if (!this.staging) this.sfx.push({ type: 'unlock', strength: 1 });
         } else if (this.score[1] > this.score[0]) {
           them.pts += 3; them.wins += 1;
@@ -638,9 +698,14 @@ export class World {
       }
       return;
     }
+    const prevCondition = this.iceCondition().id;
     this.end += 1;
     this.roughenIce();
     this.startEnd();
+    const cond = this.iceCondition();
+    if (cond.id !== prevCondition || cond.id === 'crosswind') {
+      this.pushBanner(`ICE: ${this.conditionLabel()}`, cond.effect, 2, 3.4);
+    }
   }
 
   // ---- opponent AI ---------------------------------------------------------
@@ -658,12 +723,13 @@ export class World {
     let targetX = 0; let targetY = SHEET.teeY;
     const wantTakeout = shotStone && shotStone.team === 0
       && this.rand() < opp.aggression + (this.thrown[1] >= MATCH.stonesPerEnd - 1 ? 0.3 : 0);
+    let targetName = null;
     if (wantTakeout) {
       kind = 'takeout';
-      targetX = shotStone.x; targetY = shotStone.y;
+      targetX = shotStone.x; targetY = shotStone.y; targetName = shotStone.def.name;
     } else if (guards.length > 0 && thrownTotal > MATCH.freeGuardStones && this.rand() < 0.5) {
       kind = 'peel';
-      targetX = guards[0].x; targetY = guards[0].y;
+      targetX = guards[0].x; targetY = guards[0].y; targetName = guards[0].def.name;
     } else if (shotStone && shotStone.team === 1 && this.rand() < 0.55) {
       kind = 'guard';
       targetX = shotStone.x * 0.7; targetY = SHEET.teeY - SHEET.houseR - 1.1;
@@ -673,7 +739,7 @@ export class World {
       let best = 0; let bestScore = -Infinity;
       for (const lane of lanes) {
         const slick = this.laneSlick(lane);
-        let score = this.rand() * 0.15 - Math.abs(lane) * 0.08;
+        let score = this.rand() * 0.15 - Math.abs(lane) * (0.08 + this.aiSkill() * 0.3);
         if (opp.style === 'thief') score += slick * 1.6; // ride your road
         if (opp.style === 'highway') score += slick * 0.7 - Math.abs(lane) * 0.05;
         if (opp.style === 'keeper') score -= Math.max(0, slick) * 1.4; // refuse roads
@@ -749,34 +815,90 @@ export class World {
       }
     }
     this.aiPlan = {
-      kind, targetX, targetY, memory, stoneSwap,
+      kind, targetX, targetY, targetName, memory, stoneSwap,
       delay: 0.8 + this.rand() * 0.55,
     };
+  }
+
+  /**
+   * Effective skill: the ICEMAN you meet on rinks 6-8 is not the same man
+   * three times — each rematch he has read more of your ice.
+   */
+  aiSkill() {
+    const base = this.opponent.skill;
+    const escalation = this.opponent.team === 'ICEMAN'
+      ? Math.max(0, this.rinkIndex - 5) * 0.035 : 0;
+    return Math.min(0.93, base + escalation);
+  }
+
+  /**
+   * Solve angle/power for the planned target with the same forecast the
+   * player gets, so the skip reads rink speed, slick lanes, stone wear and
+   * the ice condition instead of throwing a memorised weight. Skill then
+   * shows up as execution error around the solved throw, not as a
+   * systematic bias (the old fixed-weight AI drew long on every rink).
+   */
+  solveAiThrow(plan, curlDir) {
+    const def = this.currentStone();
+    // Model the sweeping this style will actually do (see step()): highway
+    // the whole way, thief/keeper only late — solving for the wrong brush
+    // is how the old AI drew long.
+    const sweepFromY = this.opponent.style === 'highway' ? 0
+      : this.opponent.style === 'thief' ? 27 : 29.5;
+    const baseAngle = Math.atan2(plan.targetX + curlDir * 0.55 * def.curl, plan.targetY);
+    const score = (fc, power) => {
+      const d = Math.hypot(fc.x - plan.targetX, fc.y - plan.targetY);
+      if (plan.kind === 'takeout' || plan.kind === 'peel') {
+        if (fc.hitName && fc.hitName === plan.targetName) {
+          // A centred hit at firm weight removes and stays; maximum power
+          // grazes and blasts through. Lateral offset at contact is the tell.
+          return -2 + Math.abs(fc.x - plan.targetX) * 4 - Math.min(power, 0.9) * 0.5;
+        }
+        if (fc.hitName && fc.hitTeam === 1) return d + 2; // hits own stone: bad
+        return d;
+      }
+      if (fc.hitName && fc.hitTeam === 1) return d + 1.5;
+      if (fc.hitName && fc.hitTeam === 0) return d - 0.35; // incidental removal is fine
+      return d;
+    };
+    let best = null;
+    const scan = (angles, powers) => {
+      for (const angle of angles) for (const power of powers) {
+        const fc = this.forecast(angle, power, curlDir, { sweep: true, sweepFromY });
+        const v = score(fc, power);
+        if (!best || v < best.v) best = { v, angle, power };
+      }
+    };
+    const pLo = plan.kind === 'takeout' || plan.kind === 'peel' ? 0.68 : 0.4;
+    const pHi = plan.kind === 'takeout' || plan.kind === 'peel' ? 1.0 : 0.8;
+    const angles = []; const powers = [];
+    for (let a = -0.018; a <= 0.0181; a += 0.006) angles.push(baseAngle + a);
+    for (let p = pLo; p <= pHi + 1e-9; p += 0.03) powers.push(p);
+    scan(angles, powers);
+    const a2 = []; const p2 = [];
+    for (let a = -0.004; a <= 0.0041; a += 0.002) a2.push(best.angle + a);
+    for (let p = -0.02; p <= 0.0201; p += 0.01) p2.push(Math.max(0.3, Math.min(1, best.power + p)));
+    scan(a2, p2);
+    return best;
   }
 
   aiThrow() {
     const opp = this.opponent;
     const plan = this.aiPlan || { kind: 'draw', targetX: 0, targetY: SHEET.teeY };
     const def = this.currentStone();
-    const err = (1 - opp.skill) * 0.16;
-    const aimX = plan.targetX + (this.rand() - 0.5) * 2 * err * 3;
+    const aimX = plan.targetX;
     const curlDir = aimX > 0.15 ? -1 : aimX < -0.15 ? 1 : (this.rand() < 0.5 ? 1 : -1);
-    // Compensate for curl: aim off-line opposite the bend.
-    const curlOffset = 0.55 * def.curl;
-    const angle = Math.atan2(aimX + curlDir * curlOffset, plan.targetY);
-    let power;
-    if (plan.kind === 'takeout' || plan.kind === 'peel') power = 0.88 + this.rand() * 0.1;
-    else if (plan.kind === 'guard') power = 0.52 + this.rand() * 0.05;
-    else {
-      // Draw weight, adjusted for the slickness of the chosen lane:
-      // a polished lane needs less weight — the thief knows it, the keeper overthrows.
-      const slick = this.laneSlick(plan.targetX);
-      power = 0.63 - Math.max(0, slick) * 0.1 + (this.rand() - 0.5) * err;
-      if (opp.style === 'keeper') power += Math.max(0, slick) * 0.05;
-    }
-    // Fast ice needs less weight, slow ice more — skips read their rink.
-    power *= Math.pow(1 / this.rink.speed, plan.kind === 'draw' || plan.kind === 'guard' ? 0.7 : 0.35);
-    power = Math.max(0.3, Math.min(1, power));
+    const solved = this.solveAiThrow(plan, curlDir);
+    // Execution error, scaled by skill (and a little by shot difficulty):
+    // a rink-1 skip sprays draws around the house, the ICEMAN on rink 8
+    // puts them on the button — but neither throws a memorised wrong weight.
+    // Nonlinear in miss: the early skips spray, the late ones are surgical.
+    const miss = Math.pow(1 - this.aiSkill(), 1.35);
+    const tri = () => this.rand() + this.rand() - 1; // triangular, -1..1
+    const angleErr = miss * 0.026 * (plan.kind === 'takeout' ? 1.45 : 1);
+    const powerErr = miss * 0.18;
+    const angle = solved.angle + tri() * angleErr;
+    const power = Math.max(0.3, Math.min(1, solved.power + tri() * powerErr));
     const stone = this.throwStone(1, angle, power, curlDir);
     stone.aiKind = plan.kind;
     if (plan.stoneSwap) {
@@ -836,9 +958,9 @@ export class World {
     this.brush.active = false;
     this.forecasting = true;
     for (let i = 0; i < 60 * 30 && s.moving && s.live; i += 1) {
-      if (opts.sweep) {
+      if (opts.sweep && s.y >= (opts.sweepFromY || 0)) {
         this.brush = { x: s.x, y: s.y + 0.85, active: true, team: s.team, style: 'player', count: 2 };
-      }
+      } else if (opts.sweep) this.brush.active = false;
       this.stepStone(s, STEP_FORECAST);
       if (i % 6 === 0) path.push({ x: s.x, y: s.y });
       // crude collision stop: forecast ends at first contact
