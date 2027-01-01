@@ -72,10 +72,22 @@ HUD, and winning it raises the trophy. The cup table, rink, pace and
 rematch counts persist across reloads, with an explicit RESET CUP
 button on the title screen.
 
+The cup also keeps your records — best takeout by name, roads you stole,
+guards held, biggest end, cup titles, and head-to-head against every
+skip — on a records panel (V, or the RECORDS button on the title and
+result screens) that persists with the table and wipes only on RESET
+CUP. While you aim, the last throw down your lane replays as a named
+road ghost (GHOST: CASPAR · END 5, toggle G) so you can read how that
+road bent before you commit. A high-contrast, colourblind-safe mode
+(C, or the CONTRAST button) tells the teams apart by pattern and shape
+— stripes and a triangle against dots and a square — with outlined
+text and forecast lines in different dash rhythms.
+
 Mouse or touch aims, hold and release sets weight, A/D or the on-screen
 curl buttons set curl, hold SPACE, the pointer, or the big SWEEP button
 to sweep, Q swaps stones, 1/2 picks QUICK or CUP on the title screen,
-ENTER fast-forwards, T skips the tutorial, R resets the cup, M mutes.
+ENTER fast-forwards, T skips the tutorial, V shows records, G toggles
+the road ghost, C toggles contrast, R resets the cup, M mutes.
 
 ## Run it
 

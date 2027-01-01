@@ -5,12 +5,14 @@
 import { OPPONENTS, PACES, RINKS, STEP, VIEW } from './config.js';
 import { Input } from './input.js';
 import {
-  ORDER_BUTTON, PACE_BUTTONS, RESET_BUTTON, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE,
-  TUTORIAL_SKIP, render,
+  CONTRAST_BUTTON, ORDER_BUTTON, PACE_BUTTONS, RECORDS_BUTTON, RESET_BUTTON,
+  SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, TUTORIAL_SKIP, render,
 } from './render.js';
 import { stageShot } from './shots.js';
 import { Sound } from './sound.js';
-import { PHASE_AIM, PHASE_END, PHASE_OVER, PHASE_SLIDE, World, createCup } from './world.js';
+import {
+  PHASE_AIM, PHASE_END, PHASE_OVER, PHASE_SLIDE, World, createCup, ensureRecords,
+} from './world.js';
 
 const canvas = document.getElementById('game');
 const status = document.getElementById('status');
@@ -50,14 +52,19 @@ function saveCup() {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       entries: cup.entries, champion: cup.champion,
       tutorialDone: cup.tutorialDone, rematches: cup.rematches || {},
+      records: ensureRecords(cup), contrast: !!cup.contrast,
+      ghostOn: cup.ghostOn !== false,
       rinkIndex, opponentIndex, paceEnds, matchCount,
     }));
   } catch { /* storage unavailable: play on in memory */ }
 }
 function resetCup() {
-  const tutorialDone = cup.tutorialDone;
+  // Records wipe with the cup; accessibility + ghost prefs survive.
+  const { tutorialDone, contrast, ghostOn } = cup;
   cup = createCup();
   cup.tutorialDone = tutorialDone;
+  cup.contrast = !!contrast;
+  cup.ghostOn = ghostOn !== false;
   rinkIndex = 0; opponentIndex = 0; matchCount = 0;
   world = new World(seed, rinkIndex, opponentIndex, cup, paceEnds);
   try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ }
@@ -69,6 +76,10 @@ if (saved && !params.get('rink')) {
   cup.champion = !!saved.champion;
   cup.tutorialDone = !!saved.tutorialDone;
   cup.rematches = saved.rematches || {};
+  cup.records = saved.records || cup.records;
+  ensureRecords(cup);
+  cup.contrast = !!saved.contrast;
+  cup.ghostOn = saved.ghostOn !== false;
   rinkIndex = Math.max(0, Math.min(RINKS.length - 1, saved.rinkIndex || 0));
   opponentIndex = Math.max(0, Math.min(OPPONENTS.length - 1, saved.opponentIndex || 0));
   paceEnds = saved.paceEnds === 4 ? 4 : 6;
@@ -84,6 +95,10 @@ if (shot) {
     world = new World(seed, rinkIndex, opponentIndex, cup, paceEnds);
   }
   screen = stageShot(shot, world).screen;
+  // Staged frames are normal-mode by default; contrast only when the
+  // URL asks for it explicitly (?shot=final&contrast=1).
+  world.contrast = params.get('contrast') === '1';
+  cup.contrast = world.contrast;
 }
 
 const input = new Input(canvas);
@@ -135,7 +150,42 @@ function frame(now) {
 
   const inRect = (r) => input.mouseX >= r.x && input.mouseX <= r.x + r.w
     && input.mouseY >= r.y && input.mouseY <= r.y + r.h;
-  if (screen === SCREEN_TITLE) {
+  // Accessibility + records + ghost toggles, any screen. C = contrast,
+  // G = road ghost, V = cup records (also the RECORDS buttons).
+  if (input.takePressed('c')) {
+    cup.contrast = !cup.contrast;
+    world.contrast = cup.contrast;
+    saveCup();
+  }
+  if (input.takePressed('g')) {
+    cup.ghostOn = cup.ghostOn === false;
+    world.ghostOn = cup.ghostOn;
+    saveCup();
+  }
+  if (input.takePressed('v')) world.showRecords = !world.showRecords;
+  if (input.pressed.has('pointer')) {
+    const recordsRect = screen === SCREEN_OVER || world.phase === PHASE_OVER
+      ? { ...RECORDS_BUTTON, y: 116 } : RECORDS_BUTTON;
+    if (world.showRecords) {
+      world.showRecords = false;
+      input.cancelHold();
+      input.clearPressed();
+    } else if ((screen === SCREEN_TITLE || screen === SCREEN_OVER
+      || world.phase === PHASE_OVER) && inRect(recordsRect)) {
+      world.showRecords = true;
+      input.cancelHold();
+      input.clearPressed();
+    } else if (screen === SCREEN_TITLE && inRect(CONTRAST_BUTTON)) {
+      cup.contrast = !cup.contrast;
+      world.contrast = cup.contrast;
+      saveCup();
+      input.cancelHold();
+      input.clearPressed();
+    }
+  }
+  if (world.showRecords) {
+    input.clearPressed(); // records open: the match waits
+  } else if (screen === SCREEN_TITLE) {
     // Explicit reset: R or the RESET CUP button wipes the saved cup.
     if (input.takePressed('r')
       || (input.pressed.has('pointer') && inRect(RESET_BUTTON))) {
@@ -175,9 +225,13 @@ function frame(now) {
     });
     if (input.takePressed('enter') || input.takePressed('pointer')) {
       if (cup.champion) {
-        const tutorialDone = cup.tutorialDone;
+        // A new cup run keeps the records (titles included) and prefs.
+        const keep = {
+          tutorialDone: cup.tutorialDone, records: ensureRecords(cup),
+          contrast: cup.contrast, ghostOn: cup.ghostOn,
+        };
         cup = createCup();
-        cup.tutorialDone = tutorialDone;
+        Object.assign(cup, keep);
         rinkIndex = 0; opponentIndex = 0;
       } else if (world.score[0] > world.score[1]) {
         rinkIndex = (rinkIndex + 1) % RINKS.length;
@@ -245,7 +299,9 @@ function frame(now) {
 
   while (accumulator >= STEP) {
     accumulator -= STEP;
-    if (screen === SCREEN_PLAY && !shot) {
+    if (world.showRecords) {
+      // paused behind the records panel
+    } else if (screen === SCREEN_PLAY && !shot) {
       const sweeping = world.phase === PHASE_SLIDE
         && (input.sweepKey || input.holding || input.sweepTouch);
       world.step(STEP, { sweep: sweeping });

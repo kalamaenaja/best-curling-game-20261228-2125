@@ -6,7 +6,7 @@
 // road, and the last stone with the sweep/save fork priced.
 import { OPPONENTS, RINKS, SHEET, STEP } from './config.js';
 import { PHASE_AIM, PHASE_SLIDE } from './world.js';
-import { SCREEN_PLAY } from './render.js';
+import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
 function run(world, seconds, sweepTeam = -1) {
   const steps = Math.floor(seconds / STEP);
@@ -188,6 +188,16 @@ export function stageShot(name, world) {
     world.thrown = [5, 6];
     world.turn = 0;
     world.phase = PHASE_AIM;
+    // Road ghost: CASPAR's end-5 throw down this lane, replayed dotted
+    // so the last stone can read how the road bent (toggle G).
+    world.ghosts = [{
+      name: 'CASPAR', team: 1, end: 5, finalX: 0.55, finalY: 34.1,
+      path: [
+        { x: 0, y: 0.6 }, { x: 0.32, y: 6 }, { x: 0.58, y: 12 },
+        { x: 0.74, y: 18 }, { x: 0.8, y: 24 }, { x: 0.74, y: 29 },
+        { x: 0.62, y: 32.5 }, { x: 0.55, y: 34.1 },
+      ],
+    }];
     // The fork, priced: saving the ice curls into your own guard PIP;
     // sweeping straightens ROSA past it into JUNO — and leaves a road.
     world.aim = { angle: Math.atan2(0.4, SHEET.teeY), power: 0.65, curl: 1 };
@@ -197,6 +207,39 @@ export function stageShot(name, world) {
       team: 0, until: world.time + 99,
     };
     return { screen: SCREEN_PLAY };
+  }
+
+  if (name === 'records' || name === 'champion') {
+    // Cup records with a history behind them / the champion screen —
+    // QA frames for the records panel and the trophy flow.
+    world.rink = RINKS[7];
+    world.rinkIndex = 7;
+    world.opponent = OPPONENTS[5];
+    world.opponentIndex = 5;
+    world.score = [7, 5];
+    setCup(world, { YOU: 24, ICEMAN: 22, AHL: 19, LIND: 18, HALE: 17, PETTER: 15, VOSS: 14 });
+    world.cup.records = {
+      bestTakeout: { n: 2, name: 'BRUNO', victims: ['HILDA', 'JUNO'], end: 5, opp: 'ICEMAN' },
+      roadsStolen: 6, guardsHeld: 9,
+      biggestEnd: { pts: 3, end: 4, opp: 'AHL' },
+      championCount: 1,
+      headToHead: {
+        VOSS: { w: 2, l: 0, t: 0 }, PETTER: { w: 1, l: 1, t: 0 },
+        LIND: { w: 2, l: 1, t: 0 }, HALE: { w: 1, l: 0, t: 1 },
+        AHL: { w: 1, l: 2, t: 0 }, ICEMAN: { w: 1, l: 2, t: 0 },
+      },
+    };
+    world.ledger = [
+      { end: 5, title: 'BRUNO REMOVES HILDA + JUNO', detail: 'both gone', team: 0 },
+      { end: 6, title: 'YOU STOLE END 6', detail: 'scored 2 without the hammer', team: 0 },
+    ];
+    if (name === 'records') {
+      world.showRecords = true;
+      return { screen: SCREEN_TITLE };
+    }
+    world.cup.champion = true;
+    world.phase = 'over';
+    return { screen: SCREEN_OVER };
   }
 
   // 'line' (default): Vera Lind, the thief, rides the road you built in

@@ -50,6 +50,25 @@ const ROWS = Math.ceil(SHEET.length / WEAR.cell);
 // the other skips play parallel matches on other rinks each end, and winning
 // a match unlocks the next rink and the next skip. The cup object is created
 // once in main.js and handed from match to match, so the table persists.
+export function defaultRecords() {
+  return {
+    bestTakeout: null, // {n, name, victims, end, opp}
+    roadsStolen: 0, // roads YOU stole, all cup runs until reset
+    guardsHeld: 0, // your guards still standing at a count
+    biggestEnd: null, // {pts, end, opp}
+    championCount: 0,
+    headToHead: {}, // TEAM -> {w, l, t} from your side
+  };
+}
+
+export function ensureRecords(cup) {
+  if (!cup.records || typeof cup.records !== 'object') cup.records = defaultRecords();
+  const d = defaultRecords();
+  for (const k of Object.keys(d)) if (cup.records[k] === undefined) cup.records[k] = d[k];
+  if (!cup.records.headToHead || typeof cup.records.headToHead !== 'object') cup.records.headToHead = {};
+  return cup.records;
+}
+
 export function createCup() {
   return {
     name: 'LONG HOUSE CUP',
@@ -60,6 +79,9 @@ export function createCup() {
     tutorialStage: 0, // 0 aim, 1 weight, 2 sweep/save fork
     lastParallel: '',
     parallel: [], // [{a, b, aPts, bPts, rink}] other rinks, this end
+    records: defaultRecords(), // cup records, persist with the table
+    contrast: false, // high-contrast / colourblind-safe mode (C)
+    ghostOn: true, // road ghost replay while aiming (G)
     entries: [
       { name: 'YOU', team: 'YOU', pts: 3, wins: 0, delta: 0 },
       ...OPPONENTS.map((o, i) => ({
@@ -83,6 +105,7 @@ export class World {
     this.opponentIndex = opponentIndex;
     this.endsTotal = endsTotal; // QUICK 4 or CUP 6, chosen on the title screen
     this.cup = cup || createCup();
+    ensureRecords(this.cup);
     this.cup.round = rinkIndex + 1;
     this.reset();
   }
@@ -135,6 +158,10 @@ export class World {
     this.order = [[0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 4, 5]];
     this.stoneSwaps = [0, 0];
     this.fastForward = false; // ENTER during a slide/AI turn speeds it up
+    this.ghosts = []; // settled throws this match, for road ghost replay
+    this.ghostOn = this.cup.ghostOn !== false;
+    this.contrast = !!this.cup.contrast;
+    this.showRecords = false;
     this.cup.parallel = [];
     this.cup.lastParallel = '';
     for (const e of this.cup.entries) e.delta = 0;
@@ -439,6 +466,7 @@ export class World {
       live: true, moving: true, guard: false,
       thrownAt: this.time, rodeRoad: 0, sweptBy: 0, rodeOwner: -1,
       hit: [], // names this stone knocked
+      path: [{ x: 0, y: 0.6 }], end: this.end, // for the road ghost
     };
     this.stones.push(stone);
     this.thrown[team] += 1;
@@ -605,6 +633,13 @@ export class World {
     }
     this.scanRoadMemory();
     const shot = this.moving;
+    if (shot && !this.staging && shot.path && shot.path.length > 6) {
+      this.ghosts.push({
+        name: shot.def.name, team: shot.team, end: shot.end,
+        path: shot.path, finalX: shot.x, finalY: shot.y,
+      });
+      if (this.ghosts.length > 14) this.ghosts.shift();
+    }
     if (shot) this.reportShot(shot, thrownTotal);
     if (shot && shot.team === 0 && this.cup.tutorialStage >= 2) this.cup.tutorialDone = true;
     this.moving = null;
@@ -625,6 +660,15 @@ export class World {
     let title = null; let sub = '';
     if (s.hit.length > 0) {
       this.takeouts[s.team] += s.hit.length;
+      if (s.team === 0 && !this.staging) {
+        const rec = ensureRecords(this.cup);
+        if (!rec.bestTakeout || s.hit.length > rec.bestTakeout.n) {
+          rec.bestTakeout = {
+            n: s.hit.length, name: s.def.name, victims: [...s.hit],
+            end: this.end, opp: opp.team,
+          };
+        }
+      }
       if (s.team === 1) this.styleStats.takeout += 1;
       this.crowdReact('takeout', s.team, 0.9);
       title = s.team === 0
@@ -640,6 +684,7 @@ export class World {
       if ((s.rodeOther || 0) > 4 && owner !== -1 && owner !== s.team) {
         this.roadsRidden[s.team] += 1;
         this.rivalry.roadsStolen[s.team] += 1;
+        if (s.team === 0 && !this.staging) ensureRecords(this.cup).roadsStolen += 1;
         if (s.team === 1) { this.styleStats.roadStolen += 1; this.skipLine('roadStolen'); }
         const built = this.rememberedRoad(owner, s.x);
         title = s.team === 0
@@ -711,6 +756,12 @@ export class World {
     }
     this.score[0] += points[0];
     this.score[1] += points[1];
+    if (points[0] > 0 && !this.staging) {
+      const rec = ensureRecords(this.cup);
+      if (!rec.biggestEnd || points[0] > rec.biggestEnd.pts) {
+        rec.biggestEnd = { pts: points[0], end: this.end, opp: this.opponent.team };
+      }
+    }
     this.endScores.push(points);
     const opp = this.opponent;
     // Guards still standing at the count held the house all end.
@@ -719,6 +770,7 @@ export class World {
       if (s.live && s.guard && !guardCounted[s.team]) {
         guardCounted[s.team] = true;
         this.rivalry.guardsHeld[s.team] += 1;
+        if (s.team === 0 && !this.staging) ensureRecords(this.cup).guardsHeld += 1;
         if (s.team === 1) { this.styleStats.guardHeld += 1; this.skipLine('guardHeld'); }
         this.addLedger(`${s.def.name} HELD THE GUARD`,
           `still standing at the count in end ${this.end}`, s.team);
@@ -801,11 +853,22 @@ export class World {
       // crowns the champion. Losing means a rematch on the same rink.
       if (!this.cupAwarded) {
         this.cupAwarded = true;
+        if (!this.staging) {
+          const rec = ensureRecords(this.cup);
+          const h = rec.headToHead[this.opponent.team] || { w: 0, l: 0, t: 0 };
+          if (this.score[0] > this.score[1]) h.w += 1;
+          else if (this.score[1] > this.score[0]) h.l += 1;
+          else h.t += 1;
+          rec.headToHead[this.opponent.team] = h;
+        }
         const you = this.cupEntry('YOU');
         const them = this.cupEntry(this.opponent.team);
         if (this.score[0] > this.score[1]) {
           you.pts += 3; you.wins += 1;
-          if (this.rinkIndex >= RINKS.length - 1) this.cup.champion = true;
+          if (this.rinkIndex >= RINKS.length - 1) {
+            this.cup.champion = true;
+            if (!this.staging) ensureRecords(this.cup).championCount += 1;
+          }
           else this.unlockAnim = { from: this.rinkIndex, to: this.rinkIndex + 1, t0: this.time };
           if (!this.staging) this.sfx.push({ type: 'unlock', strength: 1 });
         } else if (this.score[1] > this.score[0]) {
@@ -1119,6 +1182,23 @@ export class World {
     this.aiPlan = null;
   }
 
+  /**
+   * Road ghost: the most recent settled throw that used the lane you are
+   * aiming at, so you can read how that road bent before you commit.
+   * Purely informational — physics never reads it.
+   */
+  ghostForAim() {
+    if (!this.ghostOn || this.phase !== PHASE_AIM || !this.ghosts.length) return null;
+    const lane = Math.tan(this.aim.angle) * SHEET.teeY - this.aim.curl * 0.5;
+    for (let i = this.ghosts.length - 1; i >= 0; i -= 1) {
+      const g = this.ghosts[i];
+      const near30 = g.path.reduce((best, pt) => (
+        Math.abs(pt.y - 30) < Math.abs(best.y - 30) ? pt : best), g.path[0]);
+      if (Math.abs(g.finalX - lane) <= 1.05 || Math.abs(near30.x - lane) <= 0.85) return g;
+    }
+    return null;
+  }
+
   // ---- forecast (for the player's fork panel) ------------------------------
 
   /**
@@ -1219,6 +1299,13 @@ export class World {
     for (const s of this.stones) {
       if (!s.live) continue;
       if (Math.hypot(s.vx, s.vy) > PHYSICS.stopSpeed) { this.stepStone(s, dt); moving = true; }
+    }
+    // Road ghost trail: sample the thrown stone's real path (cheap,
+    // bounded — one point per ~0.7 m, only the moving stone).
+    if (this.phase === PHASE_SLIDE && this.moving && this.moving.path) {
+      const s = this.moving;
+      const last = s.path[s.path.length - 1];
+      if (Math.hypot(s.x - last.x, s.y - last.y) > 0.7) s.path.push({ x: s.x, y: s.y });
     }
     this.collide();
     if (this.phase === PHASE_SLIDE && !moving && !this.anyMoving()) this.settle();
