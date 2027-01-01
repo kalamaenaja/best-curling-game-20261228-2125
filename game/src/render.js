@@ -4,7 +4,7 @@
 // drawn place: backdrop, side props, terraced crowd, boards with its name.
 
 import { FONT, FONT_UI, MATCH, PLAYER, RINKS, SHEET, STONES, VIEW } from './config.js';
-import { PHASE_AIM, PHASE_END, PHASE_OVER, PHASE_SLIDE } from './world.js';
+import { PHASE_AI, PHASE_AIM, PHASE_END, PHASE_OVER, PHASE_SLIDE } from './world.js';
 import { hashString, makeRandom } from './random.js';
 
 export const SCREEN_TITLE = 'title';
@@ -820,8 +820,9 @@ function drawStands(ctx, world) {
     signs.forEach((word, i) => {
       const p = project(side * 4.9, i === 0 ? 20 : 27.5, 1.85);
       const w = Math.max(96, word.length * 13);
-      panel(ctx, p.x - w / 2, p.y - 19, w, 38, '#f4ead5', rink.banner);
-      text(ctx, word, p.x, p.y + 1, 21, '#2c2118');
+      const sx = Math.max(w / 2 + 10, Math.min(VIEW.width - w / 2 - 10, p.x));
+      panel(ctx, sx - w / 2, p.y - 19, w, 38, '#f4ead5', rink.banner);
+      text(ctx, word, sx, p.y + 1, 21, '#2c2118');
     });
     // Named board along the sheet edge.
     const a = project(side * 2.92, 15.5, 0.62);
@@ -1080,7 +1081,7 @@ function drawWear(ctx, world) {
 
 // ---- stones & brush ---------------------------------------------------------
 
-function drawStoneBody(ctx, def, team, cx, cy, r) {
+function drawStoneBody(ctx, def, team, cx, cy, r, wear = null) {
   // Shadow.
   ctx.beginPath();
   ctx.ellipse(cx + r * 0.18, cy + r * 0.36, r * 1.02, r * 0.4, 0, 0, Math.PI * 2);
@@ -1162,6 +1163,53 @@ function drawStoneBody(ctx, def, team, cx, cy, r) {
     ctx.fill();
   }
   ctx.restore();
+  // Condition you can see: a pale chip bitten out of the rim, scratch
+  // lines across the granite, a bright shine arc on a polished stone.
+  if (wear && r > 15) {
+    if (wear.polish >= 0.4) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy - r * 0.1, r * 0.86, r * 0.62, 0, Math.PI * 1.08, Math.PI * 1.62);
+      ctx.strokeStyle = `rgba(230,248,255,${0.35 + wear.polish * 0.45})`;
+      ctx.lineWidth = Math.max(2, r * 0.09);
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+    }
+    if (wear.scratch >= 0.3) {
+      const rand = makeRandom(hashString(def.name) ^ 0x5eed);
+      ctx.strokeStyle = 'rgba(235,242,248,0.75)';
+      ctx.lineWidth = Math.max(1.2, r * 0.035);
+      const n = 3 + Math.floor(wear.scratch * 5);
+      for (let i = 0; i < n; i += 1) {
+        const a = rand() * Math.PI * 2;
+        const d = (0.35 + rand() * 0.5) * r;
+        const px = cx + Math.cos(a) * d;
+        const py = cy + Math.sin(a) * d * 0.72;
+        ctx.beginPath();
+        ctx.moveTo(px - r * 0.22, py + r * 0.1);
+        ctx.lineTo(px + r * 0.22, py - r * 0.1);
+        ctx.stroke();
+      }
+    }
+    if (wear.chip >= 0.28) {
+      const a = ((hashString(def.name) % 360) / 360) * Math.PI * 2;
+      const px = cx + Math.cos(a) * r * 0.97;
+      const py = cy + Math.sin(a) * r * 0.74;
+      const cr = r * (0.16 + wear.chip * 0.22);
+      ctx.beginPath();
+      ctx.moveTo(px - cr, py + cr * 0.5);
+      ctx.lineTo(px - cr * 0.25, py - cr * 0.85);
+      ctx.lineTo(px + cr * 0.8, py - cr * 0.35);
+      ctx.lineTo(px + cr, py + cr * 0.55);
+      ctx.lineTo(px + cr * 0.1, py + cr * 0.25);
+      ctx.closePath();
+      ctx.fillStyle = '#dfe6ec';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(30,40,52,0.8)';
+      ctx.lineWidth = Math.max(1.2, r * 0.04);
+      ctx.stroke();
+    }
+  }
   // Handle: gooseneck + grip in the stone's handle colour.
   ctx.beginPath();
   ctx.ellipse(cx, cy - r * 0.24, r * 0.36, r * 0.21, 0, 0, Math.PI * 2);
@@ -1197,13 +1245,18 @@ function drawStones(ctx, world) {
       }
       ctx.lineCap = 'butt';
     }
-    drawStoneBody(ctx, s.def, s.team, p.x, p.y, r);
+    drawStoneBody(ctx, s.def, s.team, p.x, p.y, r, world.wearOf(s.def.name));
     if (r > 12) {
       const size = Math.max(16, Math.min(23, r * 0.78));
+      const wearTag = world.wearLabel(s.def.name);
+      // Long tags only where they earn it: the moving stone, or damage.
+      const showTag = wearTag === 'CHIPPED' || wearTag === 'BATTERED'
+        || (world.moving === s && wearTag !== 'FRESH' && wearTag !== 'MARKED');
+      const label = showTag ? `${s.def.name} · ${wearTag}` : s.def.name;
       ctx.font = `800 ${size}px ${FONT_UI}`;
       labels.push({
-        name: s.def.name, team: s.team, size,
-        w: ctx.measureText(s.def.name).width + 16, h: size * 1.42,
+        name: label, team: s.team, size,
+        w: ctx.measureText(label).width + 16, h: size * 1.42,
         x: p.x, y: p.y - r - size * 0.85, sx: p.x, sy: p.y - r * 0.8,
       });
     }
@@ -1318,6 +1371,43 @@ function drawSkips(ctx, world) {
 
 // ---- HUD --------------------------------------------------------------------
 
+function ordinal(n) {
+  return `${n}${['TH', 'ST', 'ND', 'RD'][n] || 'TH'}`;
+}
+
+/** Cup standings rows, big type. highlight = team names to mark. */
+function drawStandings(ctx, world, x, y, w, rowH = 34, fontSize = 21) {
+  const table = world.standings();
+  table.forEach((e, i) => {
+    const ry = y + i * rowH;
+    const isYou = e.team === 'YOU';
+    const isOpp = e.team === world.opponent.team;
+    if (isYou || isOpp) {
+      panel(ctx, x, ry - rowH / 2 + 2, w, rowH - 3,
+        isYou ? 'rgba(140,35,25,0.92)' : 'rgba(22,62,110,0.92)', 'rgba(255,255,255,0.35)');
+    }
+    text(ctx, `${i + 1}`, x + 24, ry + 1, fontSize, '#f2c94c');
+    text(ctx, e.name, x + 52, ry + 1, fontSize, '#ffffff', 'left');
+    if (e.delta > 0) text(ctx, `+${e.delta}`, x + w - 78, ry + 1, fontSize - 2, '#8fe3a8');
+    text(ctx, `${e.pts}`, x + w - 30, ry + 1, fontSize + 2, '#ffffff');
+  });
+  return y + table.length * rowH;
+}
+
+/** Last ledger entries, one named consequence per line. */
+function drawLedger(ctx, world, x, y, w, count = 2, fontSize = 20) {
+  const entries = world.ledger.slice(-count);
+  entries.forEach((e, i) => {
+    const ry = y + i * (fontSize + 12);
+    text(ctx, `E${e.end}`, x + 22, ry, fontSize - 2, '#f2c94c');
+    let title = e.title;
+    ctx.font = `700 ${fontSize}px ${FONT_UI}`;
+    while (ctx.measureText(title).width > w - 64 && title.length > 8) title = title.slice(0, -2);
+    text(ctx, title, x + 52, ry, fontSize, e.team === 0 ? '#ffb3a3' : '#a8d2f5', 'left');
+  });
+  return y + entries.length * (fontSize + 12);
+}
+
 function drawTopBar(ctx, world) {
   const opp = world.opponent;
   panel(ctx, 24, 16, VIEW.width - 48, 76);
@@ -1327,7 +1417,8 @@ function drawTopBar(ctx, world) {
   text(ctx, String(world.score[1]), VIEW.width - 118, 74, 31, '#ffffff');
   text(ctx, `END ${Math.min(world.end, MATCH.ends)} OF ${MATCH.ends}`, VIEW.width / 2, 41, 28, '#ffffff');
   const hammerTeam = world.hammer === 0 ? 'YOUR HAMMER' : `${opp.team} HAMMER`;
-  text(ctx, hammerTeam, VIEW.width / 2, 72, 20, '#f2c94c');
+  text(ctx, `${hammerTeam} · CUP ${ordinal(world.cupPosition())} OF 7 · RINK ${world.rinkIndex + 1}/8`,
+    VIEW.width / 2, 72, 20, '#f2c94c');
   for (let team = 0; team < 2; team += 1) {
     const left = MATCH.stonesPerEnd - world.thrown[team];
     const baseX = team === 0 ? 215 : VIEW.width - 215;
@@ -1346,78 +1437,156 @@ function drawTopBar(ctx, world) {
 /** One banner queue. Aim phase: top (panel owns the bottom). Otherwise a
  *  lower-third over the empty foreground ice, clear of the house. */
 function drawBanner(ctx, world) {
-  if (!world.banner) return;
+  if (!world.banner || world.phase === PHASE_END) return;
   const { title, sub, team } = world.banner;
+  // During the opponent's turn the cup table owns the left side, so the
+  // banner shifts right instead of stacking over it.
+  const centre = world.phase === PHASE_AI ? 806 : VIEW.width / 2;
+  const maxW = world.phase === PHASE_AI ? 720 : 800;
   let titleSize = 37;
   ctx.font = `800 ${titleSize}px ${FONT_UI}`;
-  while (ctx.measureText(title).width > 780 && titleSize > 26) {
+  while (ctx.measureText(title).width > maxW && titleSize > 26) {
     titleSize -= 2;
     ctx.font = `800 ${titleSize}px ${FONT_UI}`;
   }
   const titleW = ctx.measureText(title).width;
   let subSize = 21;
   ctx.font = `600 ${subSize}px ${FONT_UI}`;
-  while (ctx.measureText(sub).width > 800 && subSize > 16) {
+  while (ctx.measureText(sub).width > maxW + 20 && subSize > 16) {
     subSize -= 1;
     ctx.font = `600 ${subSize}px ${FONT_UI}`;
   }
   const w = Math.max(titleW, ctx.measureText(sub).width, 440) + 60;
-  const x = VIEW.width / 2 - w / 2;
-  const y = world.phase === PHASE_AIM ? 104 : VIEW.height - 132;
+  const x = Math.max(16, Math.min(VIEW.width - w - 16, centre - w / 2));
+  const y = world.phase === PHASE_AIM || world.phase === PHASE_AI ? 104 : VIEW.height - 132;
   panel(ctx, x, y, w, 88, team === 0 ? 'rgba(120,28,18,0.95)' : 'rgba(16,52,96,0.95)',
     'rgba(255,255,255,0.45)');
-  text(ctx, title, VIEW.width / 2, y + 31, titleSize, '#ffffff');
-  text(ctx, sub, VIEW.width / 2, y + 64, subSize, '#ffe9c9', 'center', FONT_UI, 600);
+  text(ctx, title, x + w / 2, y + 31, titleSize, '#ffffff');
+  text(ctx, sub, x + w / 2, y + 64, subSize, '#ffe9c9', 'center', FONT_UI, 600);
+}
+
+/** The cup table while the opponent thinks: standings, next rink, ledger. */
+function drawCupPanel(ctx, world) {
+  if (world.phase !== PHASE_AI) return;
+  const x = 20; const y = 104; const w = 336;
+  panel(ctx, x, y, w, 402);
+  text(ctx, 'LONG HOUSE CUP', x + w / 2, y + 30, 25, '#f2c94c', 'center', FONT, 700);
+  text(ctx, `rink ${world.rinkIndex + 1} of 8 · next: ${world.nextRink().name}`,
+    x + w / 2, y + 60, 17, '#aebfd2', 'center', FONT_UI, 600);
+  drawStandings(ctx, world, x + 12, y + 92, w - 24, 33, 20);
+  const ly = y + 92 + 7 * 33 + 18;
+  text(ctx, 'STORY SO FAR', x + 24, ly, 17, '#8fa3ba', 'left');
+  drawLedger(ctx, world, x + 4, ly + 28, w - 12, 1, 18);
+}
+
+/** End of an end: the score, the cup table moving, and the story ledger. */
+function drawEndPanel(ctx, world) {
+  if (world.phase !== PHASE_END || !world.lastEndSummary) return;
+  const s = world.lastEndSummary;
+  const w = 840; const h = 560;
+  const x = VIEW.width / 2 - w / 2; const y = 118;
+  panel(ctx, x, y, w, h, 'rgba(13,19,27,0.95)', 'rgba(242,201,76,0.55)');
+  text(ctx, s.title, VIEW.width / 2, y + 46, 44, s.team === 0 ? '#ff8a7a' : '#8fc3f2', 'center', FONT, 700);
+  text(ctx, s.sub, VIEW.width / 2, y + 88, 22, '#d7e2ee', 'center', FONT_UI, 600);
+  text(ctx, 'LONG HOUSE CUP', x + 216, y + 132, 23, '#f2c94c', 'center', FONT, 700);
+  drawStandings(ctx, world, x + 36, y + 166, 360, 36, 21);
+  text(ctx, 'STORY LEDGER', x + 616, y + 132, 23, '#f2c94c', 'center', FONT, 700);
+  const afterLedger = drawLedger(ctx, world, x + 428, y + 166, 384, 4, 19);
+  const r = world.rivalry;
+  const rows = [
+    ['roads stolen', `${r.roadsStolen[0]} — ${r.roadsStolen[1]}`],
+    ['guards held', `${r.guardsHeld[0]} — ${r.guardsHeld[1]}`],
+    ['ends stolen', `${r.steals[0]} — ${r.steals[1]}`],
+  ];
+  if (r.biggestHit) rows.push(['biggest hit', `${r.biggestHit.hitter} → ${r.biggestHit.victim}`]);
+  rows.forEach((row, i) => {
+    const ry = Math.max(afterLedger + 16, y + 322) + i * 32;
+    text(ctx, row[0], x + 448, ry, 19, '#8fa3ba', 'left', FONT_UI, 600);
+    text(ctx, row[1], x + w - 36, ry, 20, '#ffffff', 'right', FONT_UI, 800);
+  });
+  if (world.cup.lastParallel) {
+    let line = world.cup.lastParallel;
+    ctx.font = `600 18px ${FONT_UI}`;
+    while (ctx.measureText(line).width > w - 72 && line.length > 10) line = line.slice(0, -2);
+    text(ctx, line, VIEW.width / 2, y + h - 58, 18, '#aebfd2', 'center', FONT_UI, 600);
+  }
+  const nextText = world.end >= MATCH.ends
+    ? 'final count coming up'
+    : `end ${world.end + 1} next · ${world.hammer === 0 ? 'your hammer' : `${world.opponent.team} hammer`} · click to continue`;
+  text(ctx, nextText, VIEW.width / 2, y + h - 26, 19, '#f2c94c', 'center', FONT_UI, 700);
 }
 
 function drawAim(ctx, world) {
   if (world.phase !== PHASE_AIM) return;
   const def = world.currentStone();
   const fc = world.forecast(world.aim.angle, world.aim.power, world.aim.curl);
-  // Forecast path, outlined so it reads on glossy ice.
-  for (const [colour, width] of [['rgba(20,35,55,0.65)', 7], ['rgba(255,255,255,0.95)', 3.6]]) {
+  const fcSweep = world.forecast(world.aim.angle, world.aim.power, world.aim.curl, { sweep: true });
+  // Two forecast paths: white = save the ice, gold = sweep it. The gap
+  // between the two rings is the price of the brush, drawn on the ice.
+  const drawPath = (path, colour, width, dash) => {
     ctx.save();
-    ctx.setLineDash([11, 9]);
+    ctx.setLineDash(dash);
     ctx.lineWidth = width;
     ctx.strokeStyle = colour;
     ctx.beginPath();
-    fc.path.forEach((pt, i) => {
+    path.forEach((pt, i) => {
       const p = project(pt.x, pt.y);
       if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
     });
     ctx.stroke();
     ctx.restore();
+  };
+  drawPath(fcSweep.path, 'rgba(120,80,10,0.75)', 8, [4, 10]);
+  drawPath(fcSweep.path, 'rgba(242,201,76,0.95)', 4.2, [4, 10]);
+  drawPath(fc.path, 'rgba(20,35,55,0.65)', 7, [11, 9]);
+  drawPath(fc.path, 'rgba(255,255,255,0.95)', 3.6, [11, 9]);
+  for (const [f, colour] of [[fc, '#ffffff'], [fcSweep, '#f2c94c']]) {
+    const end = project(f.x, f.y);
+    ctx.beginPath();
+    ctx.arc(end.x, end.y, 16, 0, Math.PI * 2);
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(end.x, end.y, 4, 0, Math.PI * 2);
+    ctx.fillStyle = colour;
+    ctx.fill();
   }
-  const end = project(fc.x, fc.y);
-  ctx.beginPath();
-  ctx.arc(end.x, end.y, 16, 0, Math.PI * 2);
-  ctx.strokeStyle = '#f2c94c';
-  ctx.lineWidth = 4.5;
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(end.x, end.y, 4, 0, Math.PI * 2);
-  ctx.fillStyle = '#f2c94c';
-  ctx.fill();
-  // Fork panel: the priced choice, big type, four lines.
-  const lane = world.laneSlick(fc.x);
-  const dist = Math.hypot(fc.x, fc.y - SHEET.teeY);
-  let verdict;
-  if (fc.hitName) verdict = `hits ${fc.hitName} — takeout opens the house`;
-  else if (dist <= SHEET.houseR) verdict = `stops ${dist.toFixed(1)} m from the button`;
-  else if (fc.y < SHEET.hogY) verdict = 'short of the hog line — removed';
-  else verdict = 'guards the house';
-  const roadNote = lane > 0.45
-    ? 'polished lane: runs long, barely bends'
-    : lane < -0.12 ? 'rough ice: grabs and curls hard' : 'fresh ice on this lane';
-  panel(ctx, 24, VIEW.height - 188, 548, 164);
-  text(ctx, `${def.name} TO THROW`, 50, VIEW.height - 152, 30, '#ffffff', 'left');
-  text(ctx, `${def.kg.toFixed(1)} kg · ${def.note} · curl ${world.aim.curl > 0 ? '⟲' : '⟳'}`,
-    50, VIEW.height - 118, 20, '#c8d4e2', 'left', FONT_UI, 600);
-  text(ctx, `forecast: ${verdict}`, 50, VIEW.height - 84, 21, '#f2c94c', 'left', FONT_UI, 700);
-  text(ctx, roadNote, 50, VIEW.height - 52, 20, '#c8d4e2', 'left', FONT_UI, 600);
+  // Fork panel: the priced choice. Sweeping buys metres now and leaves a
+  // polished road the opponent can ride; saving the ice keeps the rough
+  // lane and the guard honest. Both outcomes are forecast by name.
+  const outcome = (f) => {
+    const d = Math.hypot(f.x, f.y - SHEET.teeY);
+    if (f.hitName) return `hits ${f.hitName}`;
+    if (d <= SHEET.houseR) return `${d.toFixed(1)} m from the button`;
+    if (f.y < SHEET.hogY) return 'short of the hog line';
+    if (f.y > SHEET.backY) return 'through the house, gone';
+    return 'guards the house';
+  };
+  const gain = fcSweep.y - fc.y;
+  const opp = world.opponent;
+  const wearLabel = world.wearLabel(def.name);
+  panel(ctx, 24, VIEW.height - 226, 618, 202);
+  text(ctx, `${def.name} TO THROW`, 50, VIEW.height - 192, 31, '#ffffff', 'left');
+  text(ctx, wearLabel, 616, VIEW.height - 192, 24,
+    wearLabel === 'CHIPPED' || wearLabel === 'BATTERED' ? '#ffb3a3'
+      : wearLabel === 'POLISHED' ? '#8fe3a8' : '#c8d4e2', 'right');
+  text(ctx, `${def.kg.toFixed(1)} kg · ${world.wearNote(def.name)} · curl ${world.aim.curl > 0 ? '⟲' : '⟳'}`,
+    50, VIEW.height - 158, 20, '#c8d4e2', 'left', FONT_UI, 600);
+  text(ctx, `SAVE ICE  ${outcome(fc)} — rough lane stays yours`,
+    50, VIEW.height - 122, 22, '#ffffff', 'left', FONT_UI, 700);
+  text(ctx, `SWEEP  ${gain >= 0.1 ? `+${gain.toFixed(1)} m → ` : ''}${outcome(fcSweep)} — road stays for ${opp.team}`,
+    50, VIEW.height - 88, 22, '#f2c94c', 'left', FONT_UI, 700);
+  const table = world.standings();
+  const pos = world.cupPosition();
+  const ahead = pos > 1 ? table[pos - 2] : null;
+  const cupLine = ahead
+    ? `CUP ${ordinal(pos)} · ${world.cupEntry('YOU').pts} PTS — ${ahead.pts - world.cupEntry('YOU').pts + 1} pts pass ${ahead.team}`
+    : `CUP 1ST · ${world.cupEntry('YOU').pts} PTS — the table is yours to lose`;
+  text(ctx, cupLine, 50, VIEW.height - 52, 20, '#a8d2f5', 'left', FONT_UI, 700);
   // Stone in hand, giant in the foreground, thrower crouched beside it.
-  drawPerson(ctx, 612, VIEW.height - 6, 218, PLAYER_OUTFIT, 'crouch', 1, world.time);
-  drawStoneBody(ctx, def, 0, 762, VIEW.height - 58, 104);
+  drawPerson(ctx, 692, VIEW.height - 6, 218, PLAYER_OUTFIT, 'crouch', 1, world.time);
+  drawStoneBody(ctx, def, 0, 842, VIEW.height - 58, 104, world.wearOf(def.name));
   // Weight meter.
   const mx = VIEW.width - 86; const my = 176; const mh = 330;
   panel(ctx, mx - 32, my - 48, 96, mh + 78);
@@ -1446,10 +1615,12 @@ function drawTitle(ctx, world) {
   text(ctx, 'The ice remembers every sweep.', VIEW.width / 2, 350, 28, '#d7e2ee', 'center', FONT, 400);
   text(ctx, 'A path you polish stays polished — for your next stone,', VIEW.width / 2, 398, 22, '#aebfd2', 'center', FONT_UI, 600);
   text(ctx, 'and for every stone they throw after it.', VIEW.width / 2, 428, 22, '#aebfd2', 'center', FONT_UI, 600);
-  text(ctx, `First match: ${world.opponent.name} at ${world.rink.name}`, VIEW.width / 2, 478, 23, '#ffffff', 'center', FONT_UI, 700);
+  text(ctx, `LONG HOUSE CUP · rink ${world.rinkIndex + 1} of 8: ${world.opponent.name} at ${world.rink.name}`,
+    VIEW.width / 2, 478, 23, '#ffffff', 'center', FONT_UI, 700);
   text(ctx, world.opponent.line, VIEW.width / 2, 510, 21, '#f2c94c', 'center', FONT, 400);
-  text(ctx, '8 rinks · 12 named stones · 6 skips', VIEW.width / 2, 544, 20, '#8fa3ba', 'center', FONT_UI, 700);
-  text(ctx, 'CLICK OR PRESS ENTER TO PLAY', VIEW.width / 2, 580, 24, '#ffffff');
+  text(ctx, '7 skips, one table · win to unlock the next rink · stones chip, roads stay',
+    VIEW.width / 2, 544, 20, '#8fa3ba', 'center', FONT_UI, 700);
+  text(ctx, 'CLICK OR PRESS ENTER TO PLAY · M MUTES', VIEW.width / 2, 580, 24, '#ffffff');
 }
 
 function drawOver(ctx, world) {
@@ -1460,31 +1631,36 @@ function drawOver(ctx, world) {
   ctx.fillStyle = 'rgba(10,16,24,0.5)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   panel(ctx, VIEW.width / 2 - 460, 110, 920, 552, 'rgba(14,20,28,0.94)', 'rgba(242,201,76,0.55)');
-  text(ctx, tied ? 'HONOURS EVEN' : won ? 'THE HOUSE IS YOURS' : `${opp.team} TAKES THE HOUSE`,
-    VIEW.width / 2, 174, 46, won ? '#f2c94c' : '#ffffff', 'center', FONT, 700);
+  text(ctx, world.cup.champion ? 'CUP CHAMPION'
+    : tied ? 'HONOURS EVEN' : won ? 'THE HOUSE IS YOURS' : `${opp.team} TAKES THE HOUSE`,
+  VIEW.width / 2, 174, 46, won ? '#f2c94c' : '#ffffff', 'center', FONT, 700);
   text(ctx, `${world.score[0]} — ${world.score[1]}`, VIEW.width / 2, 242, 78, '#ffffff', 'center', FONT, 700);
   text(ctx, `YOU vs ${opp.name} · ${world.rink.name}`, VIEW.width / 2, 294, 22, '#aebfd2', 'center', FONT_UI, 600);
-  const lx = VIEW.width / 2 - 300;
-  world.endScores.forEach((pts, i) => {
-    const y = 342 + i * 34;
-    text(ctx, `END ${i + 1}`, lx, y, 20, '#8fa3ba', 'left', FONT_UI, 700);
-    text(ctx, pts[0] > 0 ? `YOU ${pts[0]}` : pts[1] > 0 ? `${opp.team} ${pts[1]}` : 'blank',
-      lx + 240, y, 20, pts[0] > 0 ? '#ff8a7a' : pts[1] > 0 ? '#8fc3f2' : '#8fa3ba', 'left', FONT_UI, 700);
-  });
-  const rx = VIEW.width / 2 + 60;
+  text(ctx, 'LONG HOUSE CUP', 366, 330, 22, '#f2c94c', 'center', FONT, 700);
+  drawStandings(ctx, world, 216, 362, 300, 32, 19);
+  text(ctx, 'STORY LEDGER', 812, 330, 22, '#f2c94c', 'center', FONT, 700);
+  const afterLedger = drawLedger(ctx, world, 560, 362, 504, 4, 19);
+  const r = world.rivalry;
   const rows = [
-    ['roads you laid', `${Math.round(world.roadsBuilt[0])} m`],
-    [`roads ${opp.team} laid`, `${Math.round(world.roadsBuilt[1])} m`],
-    ['times they rode yours', String(world.roadsRidden[1])],
-    ['times you rode theirs', String(world.roadsRidden[0])],
+    ['roads laid', `${Math.round(world.roadsBuilt[0])} m — ${Math.round(world.roadsBuilt[1])} m`],
+    ['roads stolen', `${r.roadsStolen[0]} — ${r.roadsStolen[1]}`],
     ['takeouts', `${world.takeouts[0]} — ${world.takeouts[1]}`],
   ];
+  if (r.biggestHit) rows.push(['biggest hit', `${r.biggestHit.hitter} → ${r.biggestHit.victim}`]);
   rows.forEach((row, i) => {
-    const y = 342 + i * 34;
-    text(ctx, row[0], rx, y, 19, '#8fa3ba', 'left', FONT_UI, 600);
-    text(ctx, row[1], rx + 300, y, 20, '#ffffff', 'right', FONT_UI, 800);
+    const ry = Math.max(afterLedger + 14, 496) + i * 30;
+    if (ry > 600) return;
+    text(ctx, row[0], 584, ry, 19, '#8fa3ba', 'left', FONT_UI, 600);
+    text(ctx, row[1], 1064, ry, 20, '#ffffff', 'right', FONT_UI, 800);
   });
-  text(ctx, 'ENTER — next rink, next skip', VIEW.width / 2, 622, 22, '#f2c94c');
+  const nextLine = world.cup.champion
+    ? 'LONG HOUSE CUP CHAMPION — ENTER for a new cup run'
+    : won
+      ? `UNLOCKED: ${world.nextRink().name} vs ${world.nextOpponent().name} — ENTER`
+      : tied
+        ? `HONOURS EVEN — ENTER to replay ${world.rink.name}`
+        : `REMATCH at ${world.rink.name} — win to unlock ${world.nextRink().name} · ENTER`;
+  text(ctx, nextLine, VIEW.width / 2, 630, 22, '#f2c94c');
 }
 
 function drawScene(ctx, world) {
@@ -1505,13 +1681,30 @@ export function render(ctx, world, screen) {
   drawScene(ctx, world);
   drawAim(ctx, world);
   drawTopBar(ctx, world);
+  drawCupPanel(ctx, world);
   drawBanner(ctx, world);
-  if (world.phase === PHASE_SLIDE && world.moving && world.moving.team === 0) {
-    panel(ctx, VIEW.width - 332, VIEW.height - 186, 308, 44, 'rgba(16,22,30,0.9)', 'rgba(242,201,76,0.5)');
-    text(ctx, 'HOLD SPACE — SWEEP!', VIEW.width - 178, VIEW.height - 163, 20, '#f2c94c');
-  }
-  if (world.phase === PHASE_END) {
-    text(ctx, 'the ice keeps what you swept', VIEW.width / 2, VIEW.height - 158, 23, '#ffffff', 'center', FONT, 400);
+  drawEndPanel(ctx, world);
+  if (world.phase === PHASE_SLIDE && world.moving) {
+    // The live priced choice, while the stone is still moving.
+    const s = world.moving;
+    const sweeping = world.brush.active;
+    panel(ctx, VIEW.width - 452, 104, 428, 88,
+      'rgba(16,22,30,0.92)', sweeping ? 'rgba(242,201,76,0.7)' : 'rgba(255,255,255,0.3)');
+    if (s.team === 0) {
+      text(ctx, sweeping ? `SWEEPING ${s.def.name} — +DISTANCE` : 'SAVE THE ICE?',
+        VIEW.width - 238, 132, 24, sweeping ? '#f2c94c' : '#ffffff');
+      text(ctx, sweeping
+        ? `this road stays for ${world.opponent.team}`
+        : 'farther now — a road for them later',
+      VIEW.width - 238, 166, 19, '#c8d4e2', 'center', FONT_UI, 600);
+    } else {
+      text(ctx, sweeping ? `${world.opponent.team} SWEEPS ${s.def.name}` : `${s.def.name} RUNS ON ROUGH ICE`,
+        VIEW.width - 238, 132, 24, '#a8d2f5');
+      text(ctx, sweeping
+        ? 'the road gets longer for everyone'
+        : `${world.opponent.name} is saving the polish`,
+      VIEW.width - 238, 166, 19, '#c8d4e2', 'center', FONT_UI, 600);
+    }
   }
 }
 

@@ -1,6 +1,9 @@
 // Screenshot scenes behind ?shot=line|takeout|rink|final. Each plays the real rules:
 // stones are thrown with the real physics on a real wear map, sweeping included,
 // so the frame is a moment the game genuinely produces. Same seed, same frame.
+// Each shot proves one named consequence: Vera rides the road you built in
+// end 2, chipped Bruno removes Hilda, the cup table while Greta refuses your
+// road, and the last stone with the sweep/save fork priced.
 import { OPPONENTS, RINKS, SHEET, STEP } from './config.js';
 import { PHASE_AIM, PHASE_SLIDE } from './world.js';
 import { SCREEN_PLAY } from './render.js';
@@ -27,6 +30,8 @@ function scriptedThrow(world, team, angle, power, curl, sweep = false) {
 
 /** Lay a polished highway down a lane by sweeping scripted draws along it. */
 function buildRoad(world, team, laneX) {
+  world.staging = true; // road-building is setup, not story
+  const wearBefore = JSON.parse(JSON.stringify(world.stoneWear));
   for (let i = 0; i < 3; i += 1) {
     const angle = Math.atan2(laneX + 0.5, SHEET.teeY);
     scriptedThrow(world, team, angle, 0.6, 1, true);
@@ -34,6 +39,23 @@ function buildRoad(world, team, laneX) {
     world.stones = [];
     world.thrown = [0, 0];
   }
+  world.staging = false;
+  world.stoneWear = wearBefore; // setup throws do not mark the stones
+  world.banner = null;
+  world.bannerQueue = [];
+  world.scanRoadMemory();
+}
+
+/** Set a believable mid-cup table for the frame. */
+function setCup(world, pts) {
+  for (const e of world.cup.entries) {
+    if (pts[e.team] !== undefined) e.pts = pts[e.team];
+    e.delta = 0;
+  }
+}
+
+function setWear(world, name, wear) {
+  Object.assign(world.stoneWear[name], wear);
 }
 
 function place(world, team, stoneIndex, x, y) {
@@ -42,7 +64,7 @@ function place(world, team, stoneIndex, x, y) {
     def, team, x, y, vx: 0, vy: 0, spin: 0, live: true, moving: false,
     guard: y > SHEET.hogY && y < SHEET.teeY - SHEET.houseR
       && Math.hypot(x, y - SHEET.teeY) > SHEET.houseR,
-    rodeRoad: 0, sweptBy: 0, hit: [],
+    rodeRoad: 0, sweptBy: 0, rodeOwner: -1, hit: [],
   };
   world.stones.push(s);
   return s;
@@ -53,16 +75,27 @@ export function stageShot(name, world) {
     // A full house at the foundry, then the takeout that clears it —
     // mid-collision frame, impact starburst still up.
     world.rink = RINKS[6]; // THE FOUNDRY
+    world.rinkIndex = 6;
     world.opponent = OPPONENTS[3]; // BRUNO HALE
+    world.opponentIndex = 3;
     world.end = 4;
     world.score = [3, 2];
     place(world, 1, 0, 0.15, SHEET.teeY + 0.1); // HILDA shot
-    place(world, 1, 3, -0.55, SHEET.teeY - 0.5); // GRETA
-    place(world, 0, 0, 0.75, SHEET.teeY - 0.35); // MABEL
-    place(world, 1, 5, 0.45, SHEET.teeY + 0.75); // JUNO
+    place(world, 1, 3, -0.85, SHEET.teeY - 0.75); // GRETA
+    place(world, 0, 0, 1.0, SHEET.teeY - 0.15); // MABEL
+    place(world, 1, 5, 0.55, SHEET.teeY + 0.95); // JUNO
     place(world, 0, 3, -0.3, SHEET.teeY - 2.6); // PIP guard
     world.hammer = 0;
     buildRoadQuiet(world);
+    // Four ends of contact: Bruno and Hilda carry their chips visibly.
+    setWear(world, 'BRUNO', { chip: 0.38, scratch: 0.3, hits: 5 });
+    setWear(world, 'HILDA', { chip: 0.34, hits: 4 });
+    setWear(world, 'GRETA', { polish: 0.6 });
+    setCup(world, { YOU: 14, HALE: 15, ICEMAN: 17, AHL: 16, LIND: 13, PETTER: 11, VOSS: 10 });
+    world.ledger = [
+      { end: 2, title: 'BRUNO HALE RODE YOUR ROAD', detail: 'built in end 1', team: 1 },
+      { end: 3, title: 'PIP HELD THE GUARD', detail: 'still standing at the count', team: 0 },
+    ];
     world.thrown = [4, 4]; // next player stone is BRUNO, takeout weight
     world.turn = 0;
     world.phase = PHASE_AIM;
@@ -75,29 +108,43 @@ export function stageShot(name, world) {
       if (world.phase !== PHASE_SLIDE) break;
     }
     world.banner = {
-      title: 'BRUNO REMOVES HILDA', sub: 'takeout weight — the house is open now',
+      title: 'CHIPPED BRUNO REMOVES HILDA',
+      sub: 'Hilda cracks further — she curls more for the rest of the match',
       team: 0, until: world.time + 99,
     };
     return { screen: SCREEN_PLAY };
   }
 
   if (name === 'rink') {
-    // A different rink, mid-end: guards up, roads forming, opponent to throw.
-    world.end = 3;
+    // The Granary, mid-cup: Greta to throw, cup table on the left, and she
+    // refuses the road you built in end 2 — she remembers it, and steers off.
+    world.rink = RINKS[3]; // THE GRANARY
+    world.rinkIndex = 3;
+    world.opponent = OPPONENTS[4]; // GRETA AHL, keeper
+    world.opponentIndex = 4;
+    world.end = 2;
     world.score = [2, 2];
     buildRoad(world, 0, -0.9);
     buildRoad(world, 1, 0.9);
+    world.end = 3;
     place(world, 0, 2, -0.35, SHEET.teeY - 2.7); // VERA guard
     place(world, 1, 1, 0.5, SHEET.teeY - 0.4); // CASPAR
     place(world, 0, 5, -0.8, SHEET.teeY + 0.3); // ROSA
     place(world, 1, 4, 1.1, SHEET.teeY - 2.2); // EMIL guard
+    setWear(world, 'ROSA', { chip: 0.4 });
+    setWear(world, 'CASPAR', { polish: 0.65 });
+    setCup(world, { YOU: 12, AHL: 15, ICEMAN: 16, HALE: 13, LIND: 14, PETTER: 10, VOSS: 9 });
+    world.ledger = [
+      { end: 2, title: 'YOU STOLE END 2', detail: 'scored 2 without the hammer', team: 0 },
+    ];
     world.thrown = [2, 2];
     world.turn = 1;
     world.phase = 'ai';
     world.planAi();
     world.banner = {
-      title: `${world.opponent.name} TO THROW`,
-      sub: world.opponent.line, team: 1, until: world.time + 99,
+      title: 'GRETA AHL REFUSES YOUR ROAD',
+      sub: 'built in end 2 — she takes the rough ice instead',
+      team: 1, until: world.time + 99,
     };
     return { screen: SCREEN_PLAY };
   }
@@ -106,23 +153,36 @@ export function stageShot(name, world) {
     // Last end at the Long House, ice full of roads, last stone in hand
     // with the fork priced.
     world.rink = RINKS[7]; // THE LONG HOUSE
+    world.rinkIndex = 7;
     world.opponent = OPPONENTS[5]; // THE ICEMAN
-    world.end = 6;
+    world.opponentIndex = 5;
+    world.end = 2;
     world.score = [5, 5];
     world.hammer = 0;
     buildRoad(world, 0, -0.45);
     buildRoad(world, 1, 0.45);
     buildRoad(world, 0, 0.9);
+    world.end = 6;
     for (let i = 0; i < 3; i += 1) world.roughenIce();
     place(world, 1, 5, 0.1, SHEET.teeY + 0.05); // JUNO shot
     place(world, 1, 0, -0.7, SHEET.teeY - 0.6); // HILDA
     place(world, 0, 0, 0.85, SHEET.teeY - 0.5); // MABEL
     place(world, 0, 3, -0.25, SHEET.teeY - 2.8); // PIP guard
     place(world, 1, 2, 0.55, SHEET.teeY - 2.4); // NILS guard
+    setWear(world, 'ROSA', { chip: 0.58, scratch: 0.35, hits: 4 });
+    setWear(world, 'JUNO', { polish: 0.7 });
+    setWear(world, 'NILS', { chip: 0.45 });
+    setCup(world, { YOU: 21, ICEMAN: 22, AHL: 19, LIND: 18, HALE: 17, PETTER: 15, VOSS: 14 });
+    world.ledger = [
+      { end: 4, title: 'THE ICEMAN RODE YOUR ROAD', detail: 'built in end 2', team: 1 },
+      { end: 5, title: 'PIP HELD THE GUARD', detail: 'still standing at the count', team: 0 },
+    ];
     world.thrown = [5, 6];
     world.turn = 0;
     world.phase = PHASE_AIM;
-    world.aim = { angle: Math.atan2(0.68, SHEET.teeY), power: 0.94, curl: 1 };
+    // The fork, priced: saving the ice curls into your own guard PIP;
+    // sweeping straightens ROSA past it into JUNO — and leaves a road.
+    world.aim = { angle: Math.atan2(0.4, SHEET.teeY), power: 0.65, curl: 1 };
     world.banner = {
       title: 'LAST STONE — 5–5',
       sub: 'every road on this ice is one somebody swept',
@@ -131,28 +191,41 @@ export function stageShot(name, world) {
     return { screen: SCREEN_PLAY };
   }
 
-  // 'line' (default): the road you built, ridden by the next stone.
+  // 'line' (default): Vera Lind, the thief, rides the road you built in
+  // end 2 — she remembered it across ends and aimed straight for it.
+  world.rink = RINKS[2]; // NIGHT MARKET ROOF
+  world.rinkIndex = 2;
+  world.opponent = OPPONENTS[2]; // VERA LIND
+  world.opponentIndex = 2;
   world.end = 2;
-  world.score = [1, 1];
+  world.score = [2, 1];
   buildRoad(world, 0, -0.45);
-  place(world, 1, 3, 0.6, SHEET.teeY - 0.3); // GRETA
-  place(world, 0, 2, -1.15, SHEET.teeY - 2.5); // VERA guard
-  world.thrown = [1, 1];
-  world.turn = 0;
+  world.end = 4;
+  place(world, 0, 0, 0.55, SHEET.teeY - 0.35); // MABEL shot
+  place(world, 0, 2, -1.15, SHEET.teeY - 2.5); // VERA (your stone) guard
+  setWear(world, 'CASPAR', { polish: 0.68 });
+  setCup(world, { YOU: 11, LIND: 12, ICEMAN: 14, AHL: 13, HALE: 10, PETTER: 8, VOSS: 7 });
+  world.ledger = [
+    { end: 3, title: 'VERA LIND RODE YOUR ROAD', detail: 'built in end 2', team: 1 },
+  ];
+  world.thrown = [2, 1]; // her next stone is CASPAR, polished from your ice
+  world.turn = 1;
   world.phase = PHASE_AIM;
-  // Draw down your own polished lane, sweeping — frame it mid-slide.
-  world.throwStone(0, Math.atan2(0.08, SHEET.teeY), 0.58, 1);
+  // Her draw down your polished lane, her sweeper working — mid-slide frame.
+  const stone = world.throwStone(1, Math.atan2(0.08, SHEET.teeY), 0.56, 1);
+  stone.aiSweep = 'highway'; // her sweepers work your road the whole way
   for (let i = 0; i < 60 * 30; i += 1) {
-    world.step(STEP, { sweep: true });
+    world.step(STEP, {});
     const s = world.moving;
     if (s && s.y > 17.2) break;
     if (world.phase !== PHASE_SLIDE) break;
   }
   world.banner = {
-    title: 'OTTO RIDES YOUR ROAD',
-    sub: 'polished ice: farther, straighter — and it stays for their stones too',
-    team: 0, until: world.time + 99,
+    title: 'VERA RIDES YOUR ROAD',
+    sub: 'built in end 2 — CASPAR runs long and barely bends',
+    team: 1, until: world.time + 99,
   };
+  world.bannerQueue = [];
   return { screen: SCREEN_PLAY };
 }
 

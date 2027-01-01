@@ -14,6 +14,26 @@ export const PHASE_OVER = 'over';
 const COLS = Math.ceil((SHEET.halfWidth * 2) / WEAR.cell);
 const ROWS = Math.ceil(SHEET.length / WEAR.cell);
 
+// The Long House Cup: you and the six skips on one table, played across the
+// eight rinks. Cup points are earned end by end (points scored = cup points),
+// the other skips play parallel matches on other rinks each end, and winning
+// a match unlocks the next rink and the next skip. The cup object is created
+// once in main.js and handed from match to match, so the table persists.
+export function createCup() {
+  return {
+    name: 'LONG HOUSE CUP',
+    round: 1, // rink number in the cup run
+    champion: false,
+    lastParallel: '',
+    entries: [
+      { name: 'YOU', team: 'YOU', pts: 3, wins: 0, delta: 0 },
+      ...OPPONENTS.map((o, i) => ({
+        name: o.name, team: o.team, pts: 4 + i, wins: 0, delta: 0,
+      })),
+    ],
+  };
+}
+
 function cellIndex(x, y) {
   const cx = Math.floor((x + SHEET.halfWidth) / WEAR.cell);
   const cy = Math.floor(y / WEAR.cell);
@@ -22,10 +42,12 @@ function cellIndex(x, y) {
 }
 
 export class World {
-  constructor(seed = 1, rinkIndex = 0, opponentIndex = 0) {
+  constructor(seed = 1, rinkIndex = 0, opponentIndex = 0, cup = null) {
     this.seed = seed;
     this.rinkIndex = rinkIndex;
     this.opponentIndex = opponentIndex;
+    this.cup = cup || createCup();
+    this.cup.round = rinkIndex + 1;
     this.reset();
   }
 
@@ -43,8 +65,22 @@ export class World {
     this.thrown = [0, 0];
     this.phase = PHASE_AIM;
     this.phaseTime = 0;
-    this.banner = null; // { title, sub, team, until }
+    this.banner = null; // { title, sub, team, until } — one at a time, queued
+    this.bannerQueue = [];
     this.log = []; // named events, newest last
+    this.ledger = []; // story ledger: steals, road thefts, guards held, chips
+    this.sfx = []; // sound events for main.js to play {type, strength}
+    this.staging = false; // screenshot staging: no banners/ledger/cup noise
+    // Stone condition, per named stone, for the whole match: chips from
+    // takeouts, scratches from rough ice, polish from roads and sweeping.
+    // Condition changes how the stone runs (see stepStone), not just its look.
+    this.stoneWear = {};
+    for (const def of STONES) this.stoneWear[def.name] = { chip: 0, scratch: 0, polish: 0, hits: 0 };
+    // Roads each team has built, remembered across ends: lane -> built end.
+    this.roadMemory = []; // {team, lane, end, cells}
+    this.rivalry = { roadsStolen: [0, 0], guardsHeld: [0, 0], steals: [0, 0], biggestHit: null };
+    this.lastEndSummary = null;
+    for (const e of this.cup.entries) e.delta = 0;
     this.time = 0;
     this.moving = null;
     this.sweeping = false;
@@ -58,6 +94,98 @@ export class World {
     this.aiPlan = null;
     this.aim = { angle: 0, power: 0.62, curl: 1 };
     this.startEnd();
+  }
+
+  // ---- banners, ledger, cup, stone condition ------------------------------
+
+  /** One banner queue: consequences never stack on screen. */
+  pushBanner(title, sub, team, dur = 3.2) {
+    if (this.staging) return;
+    const b = { title, sub, team, dur };
+    if (!this.banner) this.banner = { ...b, until: this.time + dur };
+    else if (this.bannerQueue.length < 3) this.bannerQueue.push(b);
+  }
+
+  addLedger(title, detail, team) {
+    if (this.staging) return;
+    this.ledger.push({ end: this.end, title, detail, team });
+    if (this.ledger.length > 24) this.ledger.shift();
+    this.log.push({ t: this.time, title, sub: detail, team });
+  }
+
+  wearOf(name) {
+    return this.stoneWear[name] || { chip: 0, scratch: 0, polish: 0, hits: 0 };
+  }
+
+  /** The one word that describes a stone's condition right now. */
+  wearLabel(name) {
+    const w = this.wearOf(name);
+    if (w.chip >= 0.65) return 'BATTERED';
+    if (w.chip >= 0.32) return 'CHIPPED';
+    if (w.scratch >= 0.45) return 'SCRATCHED';
+    if (w.polish >= 0.45) return 'POLISHED';
+    if (w.chip > 0.12 || w.scratch > 0.18) return 'MARKED';
+    return 'FRESH';
+  }
+
+  wearNote(name) {
+    const label = this.wearLabel(name);
+    if (label === 'BATTERED') return 'battered — curls hard, runs short';
+    if (label === 'CHIPPED') return 'chipped — extra curl, a touch short';
+    if (label === 'SCRATCHED') return 'scratched — rough ice has grabbed it';
+    if (label === 'POLISHED') return 'polished — runs long, barely bends';
+    if (label === 'MARKED') return 'marked — starting to show the match';
+    return 'fresh granite';
+  }
+
+  standings() {
+    return [...this.cup.entries].sort((a, b) => b.pts - a.pts || b.wins - a.wins
+      || a.name.localeCompare(b.name));
+  }
+
+  cupPosition(teamName = 'YOU') {
+    return this.standings().findIndex((e) => e.team === teamName) + 1;
+  }
+
+  cupEntry(teamName) {
+    return this.cup.entries.find((e) => e.team === teamName);
+  }
+
+  nextRink() {
+    return RINKS[(this.rinkIndex + 1) % RINKS.length];
+  }
+
+  nextOpponent() {
+    return OPPONENTS[(this.opponentIndex + 1) % OPPONENTS.length];
+  }
+
+  /** Remember which lanes each team has polished, and in which end. */
+  scanRoadMemory() {
+    const buckets = new Map();
+    for (let cy = 0; cy < ROWS; cy += 1) {
+      for (let cx = 0; cx < COLS; cx += 1) {
+        const i = cy * COLS + cx;
+        if (this.wear[i] <= 0.45 || this.touched[i] === 0) continue;
+        const x = -SHEET.halfWidth + (cx + 0.5) * WEAR.cell;
+        const lane = Math.round(x / 0.45) * 0.45;
+        const key = `${this.touched[i] - 1}:${lane.toFixed(2)}`;
+        buckets.set(key, (buckets.get(key) || 0) + 1);
+      }
+    }
+    for (const [key, cells] of buckets) {
+      if (cells < 10) continue;
+      const [team, lane] = key.split(':');
+      const found = this.roadMemory.find((r) => r.team === Number(team)
+        && Math.abs(r.lane - Number(lane)) < 0.01);
+      if (found) found.cells = Math.max(found.cells, cells);
+      else this.roadMemory.push({ team: Number(team), lane: Number(lane), end: this.end, cells });
+    }
+  }
+
+  rememberedRoad(team, nearX) {
+    return this.roadMemory
+      .filter((r) => r.team === team && Math.abs(r.lane - nearX) <= 0.55)
+      .sort((a, b) => b.cells - a.cells)[0] || null;
   }
 
   // ---- wear -------------------------------------------------------------
@@ -82,6 +210,7 @@ export class World {
   }
 
   deposit(x, y, amount, team) {
+    if (this.forecasting) return; // a forecast must never write into the ice
     const r = 0.32;
     const x0 = Math.floor((x - r + SHEET.halfWidth) / WEAR.cell);
     const x1 = Math.floor((x + r + SHEET.halfWidth) / WEAR.cell);
@@ -98,7 +227,9 @@ export class World {
         const before = this.wear[i];
         const after = Math.min(WEAR.slickCap, before + amount * (1 - d / r) * this.rink.polish);
         this.wear[i] = after;
-        if (after > 0.25) this.touched[i] = team + 1;
+        // First builder owns the road: sweeping over someone else's polish
+        // does not make it yours, which is what makes riding it a theft.
+        if (after > 0.25 && this.touched[i] === 0) this.touched[i] = team + 1;
         if (before <= 0.45 && after > 0.45) this.roadsBuilt[team] += WEAR.cell;
       }
     }
@@ -152,7 +283,7 @@ export class World {
       vy: Math.cos(angle) * speed,
       spin: curlDir * def.curl,
       live: true, moving: true, guard: false,
-      thrownAt: this.time, rodeRoad: 0, sweptBy: 0,
+      thrownAt: this.time, rodeRoad: 0, sweptBy: 0, rodeOwner: -1,
       hit: [], // names this stone knocked
     };
     this.stones.push(stone);
@@ -160,6 +291,7 @@ export class World {
     this.moving = stone;
     this.phase = PHASE_SLIDE;
     this.phaseTime = 0;
+    if (!this.staging) this.sfx.push({ type: 'throw', strength: power });
     this.lastShot = { team, angle, power, curlDir, name: def.name };
     return stone;
   }
@@ -176,22 +308,39 @@ export class World {
     const speed = Math.hypot(s.vx, s.vy);
     if (speed <= PHYSICS.stopSpeed) { s.vx = 0; s.vy = 0; s.moving = false; return; }
     const slick = this.slickAt(s.x, s.y);
-    if (slick > 0.45) s.rodeRoad += speed * dt;
+    if (slick > 0.45) {
+      s.rodeRoad += speed * dt;
+      const ci = cellIndex(s.x, s.y);
+      if (ci >= 0 && this.touched[ci] > 0) {
+        s.rodeOwner = this.touched[ci] - 1;
+        if (s.rodeOwner !== s.team) s.rodeOther = (s.rodeOther || 0) + speed * dt;
+      }
+    }
+    // Stone condition is physics, not paint: a chipped stone curls harder and
+    // runs short, a scratched one gets grabbed, a polished one runs long.
+    const wear = this.wearOf(s.def.name);
     let friction = PHYSICS.friction / this.rink.speed;
     friction *= 1 - WEAR.frictionCut * Math.max(0, slick);
     friction *= 1 + 0.55 * Math.max(0, -slick); // rough ice grabs
     friction *= 19.0 / s.def.kg;
+    friction *= 1 + 0.07 * wear.chip + 0.13 * wear.scratch - 0.08 * wear.polish;
+    if (!this.forecasting) {
+      if (slick > 0.45) wear.polish = Math.min(1, wear.polish + dt * 0.008);
+      if (slick < -0.15) wear.scratch = Math.min(1, wear.scratch + dt * 0.016);
+    }
     const swept = this.brush.active && this.brush.team === s.team
       && Math.abs(this.brush.x - s.x) < 0.55
       && this.brush.y > s.y - 0.2 && this.brush.y < s.y + 1.6;
     if (swept) {
       friction *= 1 - PHYSICS.sweepFrictionCut;
       s.sweptBy += dt;
+      if (!this.forecasting) wear.polish = Math.min(1, wear.polish + dt * 0.012);
       this.deposit(this.brush.x, this.brush.y, WEAR.sweepDeposit * dt, s.team);
     }
     // Curl: lateral acceleration grows as the stone slows, dies on slick ice.
     let curlAccel = PHYSICS.curlRate * s.spin * (0.35 + 0.65 * Math.min(1, 1.6 / (speed + 0.4)));
     curlAccel *= 1 - WEAR.curlCut * Math.max(0, slick);
+    curlAccel *= 1 + 0.38 * wear.chip + 0.12 * wear.scratch - 0.16 * wear.polish;
     if (swept) curlAccel *= 1 - PHYSICS.sweepCurlCut;
     const ux = s.vx / speed; const uy = s.vy / speed;
     s.vx += (-uy * curlAccel) * dt;
@@ -230,8 +379,34 @@ export class World {
         a.moving = true; b.moving = true;
         const hitter = Math.hypot(a.vx, a.vy) > Math.hypot(b.vx, b.vy) ? b : a;
         const victim = hitter === a ? b : a;
-        if (Math.abs(along) > 0.35) {
+        // One contact, one chip: pairs stay overlapped for several steps,
+        // so damage/sound are rate-limited per stone.
+        if (Math.abs(along) > 0.35 && this.time - (victim.lastChippedAt ?? -9) > 0.45) {
+          victim.lastChippedAt = this.time;
+          hitter.lastChippedAt = this.time;
           this.impact = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, at: this.time };
+          if (!this.staging) this.sfx.push({ type: 'clack', strength: Math.min(1, Math.abs(along) / 2.2) });
+          // Granite remembers too: hard contact chips both stones, the
+          // victim worse. Chips stay for the rest of the match.
+          const chipAmt = Math.min(0.28, (Math.abs(along) - 0.3) * 0.115);
+          const hw = this.wearOf(hitter.def.name);
+          const vw = this.wearOf(victim.def.name);
+          const beforeLabel = this.wearLabel(victim.def.name);
+          hw.chip = Math.min(1, hw.chip + chipAmt * 0.55);
+          vw.chip = Math.min(1, vw.chip + chipAmt);
+          hw.hits += 1; vw.hits += 1;
+          if (beforeLabel !== this.wearLabel(victim.def.name)
+            && (this.wearLabel(victim.def.name) === 'CHIPPED'
+              || this.wearLabel(victim.def.name) === 'BATTERED')) {
+            this.addLedger(`${victim.def.name} IS ${this.wearLabel(victim.def.name)}`,
+              `${hitter.def.name} hit it hard — it will curl more and run short now`, hitter.team);
+          }
+          if (!this.rivalry.biggestHit || Math.abs(along) > this.rivalry.biggestHit.speed) {
+            this.rivalry.biggestHit = {
+              hitter: hitter.def.name, victim: victim.def.name,
+              speed: Math.abs(along), team: hitter.team, end: this.end,
+            };
+          }
         }
         if (Math.abs(along) > 0.35 && hitter.team !== victim.team) {
           if (!hitter.hit.includes(victim.def.name)) hitter.hit.push(victim.def.name);
@@ -254,6 +429,7 @@ export class World {
       if (s.y - SHEET.stoneR > SHEET.backY) s.live = false;
       s.guard = s.live && !inHouse && s.y > SHEET.hogY && s.y < SHEET.teeY - SHEET.houseR;
     }
+    this.scanRoadMemory();
     const shot = this.moving;
     if (shot) this.reportShot(shot, thrownTotal);
     this.moving = null;
@@ -276,15 +452,29 @@ export class World {
       title = s.team === 0
         ? `${s.def.name} REMOVES ${s.hit.join(' + ')}`
         : `${opp.name} REMOVES ${s.hit.join(' + ')}`;
-      sub = inHouse ? 'and stays in the house' : 'the house is open now';
+      const victimWear = this.wearLabel(s.hit[0]);
+      sub = victimWear === 'CHIPPED' || victimWear === 'BATTERED'
+        ? `${s.hit[0]} is ${victimWear.toLowerCase()} now — it will curl more all match`
+        : inHouse ? 'and stays in the house' : 'the house is open now';
+      this.addLedger(title, sub, s.team);
     } else if (s.rodeRoad > 6) {
-      const owner = this.roadOwner(s);
-      if (owner !== -1 && owner !== s.team) {
+      const owner = s.rodeOwner !== -1 ? s.rodeOwner : this.roadOwner(s);
+      if ((s.rodeOther || 0) > 4 && owner !== -1 && owner !== s.team) {
         this.roadsRidden[s.team] += 1;
+        this.rivalry.roadsStolen[s.team] += 1;
+        const built = this.rememberedRoad(owner, s.x);
         title = s.team === 0
           ? `${s.def.name} RODE ${opp.team}'S ROAD`
           : `${opp.name} RODE YOUR ROAD`;
-        sub = `${Math.round(s.rodeRoad)} m on polished ice — it slid farther and barely bent`;
+        sub = built
+          ? `${Math.round(s.rodeRoad)} m on the road built in end ${built.end} — farther, straighter`
+          : `${Math.round(s.rodeRoad)} m on polished ice — it slid farther and barely bent`;
+        // One road-theft ledger entry per team per end; the banner can repeat.
+        this.lastRoadLedger = this.lastRoadLedger || [-1, -1];
+        if (this.lastRoadLedger[s.team] !== this.end) {
+          this.lastRoadLedger[s.team] = this.end;
+          this.addLedger(title, sub, s.team);
+        }
       } else {
         title = `${s.def.name} RODE THE HIGHWAY`;
         sub = `${Math.round(s.rodeRoad)} m of slick ice under the stone`;
@@ -292,6 +482,7 @@ export class World {
     } else if (inHouse && dist < 0.45) {
       title = `${s.def.name} ON THE BUTTON`;
       sub = s.team === 0 ? 'shot stone, buried in the middle' : `${opp.name} sits shot stone`;
+      this.addLedger(title, sub, s.team);
     } else if (s.guard) {
       title = `${s.def.name} GUARDS THE HOUSE`;
       sub = thrownTotal <= MATCH.freeGuardStones
@@ -301,11 +492,7 @@ export class World {
       title = `${s.def.name} IS GONE`;
       sub = s.y < SHEET.hogY ? 'short of the hog line' : 'through the house and out the back';
     }
-    if (title) {
-      this.banner = { title, sub, team: s.team, until: this.time + 3.2 };
-      this.log.push({ t: this.time, title, sub, team: s.team });
-      if (this.log.length > 40) this.log.shift();
-    }
+    if (title) this.pushBanner(title, sub, s.team, 3.2);
   }
 
   roadOwner(s) {
@@ -320,6 +507,7 @@ export class World {
   }
 
   scoreEnd() {
+    const hammerBefore = this.hammer;
     const inHouse = this.stones
       .filter((s) => s.live && Math.hypot(s.x, s.y - SHEET.teeY) <= SHEET.houseR + SHEET.stoneR)
       .map((s) => ({ s, d: Math.hypot(s.x, s.y - SHEET.teeY) }))
@@ -336,14 +524,57 @@ export class World {
     this.score[1] += points[1];
     this.endScores.push(points);
     const opp = this.opponent;
+    // Guards still standing at the count held the house all end.
+    const guardCounted = [false, false];
+    for (const s of this.stones) {
+      if (s.live && s.guard && !guardCounted[s.team]) {
+        guardCounted[s.team] = true;
+        this.rivalry.guardsHeld[s.team] += 1;
+        this.addLedger(`${s.def.name} HELD THE GUARD`,
+          `still standing at the count in end ${this.end}`, s.team);
+      }
+    }
+    // A steal: scoring without the hammer.
+    const scorer = points[0] > 0 ? 0 : points[1] > 0 ? 1 : -1;
+    if (scorer !== -1 && scorer !== hammerBefore) {
+      this.rivalry.steals[scorer] += 1;
+      this.addLedger(scorer === 0 ? `YOU STOLE END ${this.end}` : `${opp.name} STOLE END ${this.end}`,
+        `scored ${points[scorer]} without the hammer`, scorer);
+    }
+    // Cup table moves now, not at the end of the match: points scored here
+    // are cup points, and the other skips score on the other rinks.
+    for (const e of this.cup.entries) e.delta = 0;
+    if (!this.staging) {
+      const you = this.cupEntry('YOU');
+      const them = this.cupEntry(opp.team);
+      you.pts += points[0]; you.delta = points[0];
+      them.pts += points[1]; them.delta = points[1];
+      const others = this.cup.entries.filter((e) => e !== you && e !== them);
+      const parallel = [];
+      for (let i = 0; i + 1 < others.length; i += 2) {
+        const a = others[i]; const b = others[i + 1];
+        // Like a real end: one side scores, or it blanks.
+        let aPts = 0; let bPts = 0;
+        if (this.rand() > 0.25) {
+          const pts = this.rand() < 0.25 ? 2 : 1;
+          if (this.rand() < 0.5) aPts = pts; else bPts = pts;
+        }
+        a.pts += aPts; a.delta = aPts;
+        b.pts += bPts; b.delta = bPts;
+        const rink = RINKS[(this.rinkIndex + 1 + i / 2) % RINKS.length];
+        parallel.push(`${a.team} ${aPts}–${bPts} ${b.team} at ${rink.name}`);
+      }
+      this.cup.lastParallel = parallel.join(' · ');
+    }
     const title = points[0] > 0
       ? `END ${this.end}: YOU ${points[0]}`
       : points[1] > 0 ? `END ${this.end}: ${opp.team} ${points[1]}` : `END ${this.end}: BLANK`;
     const sub = inHouse.length > 0
       ? `${inHouse[0].s.def.name} was shot stone · score ${this.score[0]}–${this.score[1]}`
       : `nobody in the house · score ${this.score[0]}–${this.score[1]}`;
-    this.banner = { title, sub, team: points[0] > 0 ? 0 : 1, until: this.time + 4 };
-    this.log.push({ t: this.time, title, sub, team: points[0] > 0 ? 0 : 1 });
+    this.lastEndSummary = { title, sub, points, team: scorer === 0 ? 0 : 1 };
+    this.addLedger(title, sub, scorer === 0 ? 0 : 1);
+    if (!this.staging) this.sfx.push({ type: 'end', strength: scorer === 0 ? 1 : 0.4 });
     this.phase = PHASE_END;
     this.phaseTime = 0;
   }
@@ -352,6 +583,19 @@ export class World {
     if (this.end >= MATCH.ends) {
       this.phase = PHASE_OVER;
       this.phaseTime = 0;
+      // Match result on the cup table: win bonus, and the final rink
+      // crowns the champion. Losing means a rematch on the same rink.
+      if (!this.cupAwarded) {
+        this.cupAwarded = true;
+        const you = this.cupEntry('YOU');
+        const them = this.cupEntry(this.opponent.team);
+        if (this.score[0] > this.score[1]) {
+          you.pts += 3; you.wins += 1;
+          if (this.rinkIndex >= RINKS.length - 1) this.cup.champion = true;
+        } else if (this.score[1] > this.score[0]) {
+          them.pts += 3; them.wins += 1;
+        } else { you.pts += 1; them.pts += 1; }
+      }
       return;
     }
     this.end += 1;
@@ -393,12 +637,32 @@ export class World {
         if (opp.style === 'thief') score += slick * 1.6; // ride your road
         if (opp.style === 'highway') score += slick * 0.7 - Math.abs(lane) * 0.05;
         if (opp.style === 'keeper') score -= Math.max(0, slick) * 1.4; // refuse roads
+        // Memory across ends: a road you built ends ago is still on the map
+        // in this skip's head — thieves aim for it, keepers steer off it.
+        const remembered = this.rememberedRoad(0, lane);
+        if (remembered && remembered.end < this.end) {
+          if (opp.style === 'thief') score += 0.85;
+          if (opp.style === 'highway') score += 0.3;
+          if (opp.style === 'keeper') score -= 0.85;
+        }
         if (score > bestScore) { bestScore = score; best = lane; }
       }
       targetX = best;
       targetY = SHEET.teeY + (this.rand() - 0.5) * 0.8;
     }
-    this.aiPlan = { kind, targetX, targetY, delay: 1.1 + this.rand() * 0.7 };
+    // Name what the skip is doing with your road, so the banner can say it.
+    let memory = null;
+    const nearRoad = this.rememberedRoad(0, targetX);
+    if (nearRoad && this.laneSlick(targetX) > 0.28 && opp.style !== 'keeper') {
+      memory = { action: 'rides', builtEnd: nearRoad.end, lane: nearRoad.lane };
+    } else if (opp.style === 'keeper') {
+      const refused = this.roadMemory.filter((r) => r.team === 0)
+        .sort((a, b) => b.cells - a.cells)[0];
+      if (refused && Math.abs(refused.lane - targetX) > 0.7 && this.laneSlick(refused.lane) > 0.3) {
+        memory = { action: 'refuses', builtEnd: refused.end, lane: refused.lane };
+      }
+    }
+    this.aiPlan = { kind, targetX, targetY, memory, delay: 1.1 + this.rand() * 0.7 };
   }
 
   aiThrow() {
@@ -426,6 +690,13 @@ export class World {
     power = Math.max(0.3, Math.min(1, power));
     const stone = this.throwStone(1, angle, power, curlDir);
     stone.aiKind = plan.kind;
+    if (plan.memory && plan.memory.action === 'rides') {
+      this.pushBanner(`${opp.name} RIDES YOUR ROAD`,
+        `built in end ${plan.memory.builtEnd} — ${def.name} runs long and barely bends`, 1, 3.0);
+    } else if (plan.memory && plan.memory.action === 'refuses') {
+      this.pushBanner(`${opp.name} REFUSES YOUR ROAD`,
+        `built in end ${plan.memory.builtEnd} — ${def.name} takes the rough ice instead`, 1, 3.0);
+    }
     // The opponent sweeps by style, visibly: highway sends two sweepers the
     // whole way (builds the road), thief sweeps low only while riding polish,
     // keeper leaves the brush planted until the stone nears the house.
@@ -435,20 +706,28 @@ export class World {
 
   // ---- forecast (for the player's fork panel) ------------------------------
 
-  /** Simulate a throw on a copy of the wear map; returns where it stops. */
-  forecast(angle, power, curlDir) {
+  /**
+   * Simulate a throw on the wear map; returns where it stops. With
+   * {sweep:true} the brush follows the stone the whole way — that is the
+   * priced fork: sweeping buys distance now and lays a road for later.
+   * A forecast never mutates the ice or the stone's condition.
+   */
+  forecast(angle, power, curlDir, opts = {}) {
     const def = this.currentStone();
     const speed = 2.9 + power * 4.05;
     const s = {
       def, team: this.turn, x: 0, y: 0.6,
       vx: Math.sin(angle) * speed, vy: Math.cos(angle) * speed,
-      spin: curlDir * def.curl, live: true, moving: true, rodeRoad: 0, sweptBy: 0, hit: [],
+      spin: curlDir * def.curl, live: true, moving: true, rodeRoad: 0, sweptBy: 0, rodeOwner: -1, hit: [],
     };
     const path = [];
-    const brushWas = this.brush.active;
+    const brushWas = { ...this.brush };
     this.brush.active = false;
     this.forecasting = true;
     for (let i = 0; i < 60 * 30 && s.moving && s.live; i += 1) {
+      if (opts.sweep) {
+        this.brush = { x: s.x, y: s.y + 0.85, active: true, team: s.team, style: 'player', count: 2 };
+      }
       this.stepStone(s, STEP_FORECAST);
       if (i % 6 === 0) path.push({ x: s.x, y: s.y });
       // crude collision stop: forecast ends at first contact
@@ -459,10 +738,14 @@ export class World {
         }
       }
     }
-    this.brush.active = brushWas;
+    this.brush = brushWas;
     this.forecasting = false;
     path.push({ x: s.x, y: s.y });
-    return { x: s.x, y: s.y, path, rodeRoad: s.rodeRoad, hitName: s.hitName, hitTeam: s.hitTeam };
+    return {
+      x: s.x, y: s.y, path, rodeRoad: s.rodeRoad,
+      hitName: s.hitName, hitTeam: s.hitTeam,
+      wear: this.wearLabel(def.name),
+    };
   }
 
   // ---- main step -----------------------------------------------------------
@@ -471,14 +754,19 @@ export class World {
     dt *= 1.45; // match pace: a draw takes ~9 s of wall time
     this.time += dt;
     this.phaseTime += dt;
-    if (this.banner && this.time > this.banner.until) this.banner = null;
+    if (this.banner && this.time > this.banner.until) {
+      const next = this.bannerQueue.shift();
+      this.banner = next ? { ...next, until: this.time + next.dur } : null;
+    }
     for (const p of this.trail) p.age += dt;
     this.trail = this.trail.filter((p) => p.age < 1.4);
 
     if (this.phase === PHASE_AI && this.phaseTime > (this.aiPlan ? this.aiPlan.delay : 1)) {
       this.aiThrow();
     }
-    if (this.phase === PHASE_END && this.phaseTime > 3.4) this.nextEnd();
+    // The end panel carries the cup table and the ledger — give it time
+    // to be read (click / enter skips it, see main.js).
+    if (this.phase === PHASE_END && this.phaseTime > 7.5) this.nextEnd();
 
     // Brush: player sweeps with input.sweep while own stone slides;
     // the opponent sweeps its own stone by style.

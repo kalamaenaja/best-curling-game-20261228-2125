@@ -5,7 +5,8 @@ import { OPPONENTS, RINKS, STEP, VIEW } from './config.js';
 import { Input } from './input.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, render } from './render.js';
 import { stageShot } from './shots.js';
-import { PHASE_AIM, PHASE_OVER, PHASE_SLIDE, World } from './world.js';
+import { Sound } from './sound.js';
+import { PHASE_AIM, PHASE_END, PHASE_OVER, PHASE_SLIDE, World, createCup } from './world.js';
 
 const canvas = document.getElementById('game');
 const status = document.getElementById('status');
@@ -16,19 +17,28 @@ const seed = Number.parseInt(params.get('seed') || '1', 10) || 1;
 let rinkIndex = Number.parseInt(params.get('rink') || '0', 10) || 0;
 let opponentIndex = Number.parseInt(params.get('skip') || '0', 10) || 0;
 
-let world = new World(seed, rinkIndex, opponentIndex);
+// The cup table persists across matches; winning unlocks the next rink.
+let cup = createCup();
+let matchCount = 0;
+let world = new World(seed, rinkIndex, opponentIndex, cup);
 let screen = SCREEN_TITLE;
 
 const shot = params.get('shot');
 if (shot) {
   if (shot === 'rink' && !params.get('rink')) {
     rinkIndex = 2; opponentIndex = 2;
-    world = new World(seed, rinkIndex, opponentIndex);
+    world = new World(seed, rinkIndex, opponentIndex, cup);
   }
   screen = stageShot(shot, world).screen;
 }
 
 const input = new Input(canvas);
+const sound = new Sound();
+window.addEventListener('pointerdown', () => sound.unlock());
+window.addEventListener('keydown', (event) => {
+  sound.unlock();
+  if (event.key.toLowerCase() === 'm') sound.toggleMute();
+});
 
 // Test handle for headless verification (state reads only).
 window.__longhouse = {
@@ -74,10 +84,22 @@ function frame(now) {
   } else if (world.phase === PHASE_OVER) {
     screen = SCREEN_OVER;
     if (input.takePressed('enter') || input.takePressed('pointer')) {
-      rinkIndex = (rinkIndex + 1) % RINKS.length;
-      opponentIndex = (opponentIndex + 1) % OPPONENTS.length;
-      world = new World(seed + rinkIndex * 31, rinkIndex, opponentIndex);
+      if (cup.champion) {
+        cup = createCup();
+        rinkIndex = 0; opponentIndex = 0;
+      } else if (world.score[0] > world.score[1]) {
+        rinkIndex = (rinkIndex + 1) % RINKS.length;
+        opponentIndex = (opponentIndex + 1) % OPPONENTS.length;
+      }
+      // A loss or a tie is a rematch on the same rink against the same skip.
+      matchCount += 1;
+      world = new World(seed + rinkIndex * 31 + matchCount * 101, rinkIndex, opponentIndex, cup);
       screen = SCREEN_PLAY;
+      input.clearPressed();
+    }
+  } else if (world.phase === PHASE_END && !shot) {
+    if (input.takePressed('enter') || input.takePressed('pointer')) {
+      world.nextEnd();
       input.clearPressed();
     }
   } else if (world.phase === PHASE_AIM && !shot) {
@@ -110,6 +132,7 @@ function frame(now) {
     announcedPhase = world.phase;
     announce();
   }
+  sound.update(world, dt);
 
   ctx.setTransform(canvas.width / VIEW.width, 0, 0, canvas.height / VIEW.height, 0, 0);
   render(ctx, world, screen);
