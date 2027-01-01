@@ -1,7 +1,8 @@
 // Mouse + keyboard: mouse aims, hold/release sets weight, A/D (or arrows) set curl,
-// SPACE (or holding the mouse) sweeps while your stone slides.
+// SPACE (or holding the mouse) sweeps while your stone slides, Q swaps the
+// next two stones. Aim is screen-based so the push-in camera never changes
+// how the mouse feels.
 import { VIEW } from './config.js';
-import { project } from './render.js';
 
 export class Input {
   constructor(canvas) {
@@ -46,13 +47,21 @@ export class Input {
     });
   }
 
-  /** Aim angle from the hack toward the mouse, in radians off centre. */
+  /** Aim angle from the mouse, in radians off centre (fixed reference hack,
+   *  so camera zoom does not change sensitivity). */
   aimAngle() {
-    const hack = project(0, 0.6);
-    const dx = this.mouseX - hack.x;
-    const dy = hack.y - this.mouseY;
+    const dx = this.mouseX - VIEW.width / 2;
+    const dy = 2255 - this.mouseY;
     if (dy <= 10) return 0;
     return Math.max(-0.09, Math.min(0.09, Math.atan2(dx, dy * 3.4)));
+  }
+
+  /** A click that was a button, not a throw: drop the hold and its release. */
+  cancelHold() {
+    this.holding = false;
+    this.holdTime = 0;
+    this.pressed.delete('release');
+    this.pressed.delete('pointer');
   }
 
   takePressed(key) {

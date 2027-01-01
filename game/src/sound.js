@@ -2,6 +2,9 @@
 // under a sliding stone, granite clack on contact, and a crowd murmur that
 // swells on big moments. Starts only after a user gesture (autoplay rules),
 // M mutes, and every entry point is failure-safe for headless runs.
+// Gain budget (conservative, peak well under 1.0 at master 0.8): crowd
+// murmur 0.028 base / +0.09 swell, brush 0.11, granite rumble <=0.14,
+// clack burst <=0.46 decaying in 0.14 s, cues (end/unlock/swap) <=0.16.
 
 export class Sound {
   constructor() {
@@ -25,7 +28,7 @@ export class Sound {
       const ctx = new AC();
       this.ctx = ctx;
       this.master = ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.9;
+      this.master.gain.value = this.muted ? 0 : 0.8;
       this.master.connect(ctx.destination);
 
       // One shared noise buffer for brush / slide / crowd.
@@ -56,7 +59,7 @@ export class Sound {
       this.crowdGain = loop('bandpass', 520, 0.55); // murmur
       this.sweepGain = loop('highpass', 2400, 0.7); // brush on ice
       this.slideGain = loop('lowpass', 190, 0.8); // granite rumble
-      this.crowdGain.gain.value = 0.035;
+      this.crowdGain.gain.value = 0.028;
     } catch {
       this.ctx = null; // silent game is fine
     }
@@ -64,7 +67,7 @@ export class Sound {
 
   toggleMute() {
     this.muted = !this.muted;
-    if (this.master) this.master.gain.value = this.muted ? 0 : 0.9;
+    if (this.master) this.master.gain.value = this.muted ? 0 : 0.8;
     return this.muted;
   }
 
@@ -81,7 +84,7 @@ export class Sound {
       filter.frequency.value = 1700 + strength * 900;
       filter.Q.value = 2.2;
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.5 * strength + 0.08, t);
+      gain.gain.setValueAtTime(0.38 * strength + 0.06, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
       src.connect(filter).connect(gain).connect(this.master);
       src.start(t, Math.random());
@@ -91,7 +94,7 @@ export class Sound {
       osc.frequency.setValueAtTime(310 + strength * 120, t);
       osc.frequency.exponentialRampToValueAtTime(150, t + 0.1);
       const og = ctx.createGain();
-      og.gain.setValueAtTime(0.22 * strength, t);
+      og.gain.setValueAtTime(0.16 * strength, t);
       og.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
       osc.connect(og).connect(this.master);
       osc.start(t);
@@ -100,26 +103,62 @@ export class Sound {
     } catch { /* ignore */ }
   }
 
+  /** Short cue tone: end-score chime, cup-unlock arpeggio, stone swap click. */
+  tone(freq, at, dur, gainPeak, type = 'sine') {
+    if (!this.ctx || this.muted) return;
+    try {
+      const ctx = this.ctx;
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, at);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(gainPeak, at + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      osc.connect(g).connect(this.master);
+      osc.start(at);
+      osc.stop(at + dur + 0.05);
+    } catch { /* ignore */ }
+  }
+
+  cue(type, strength = 0.5) {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    if (type === 'end') {
+      // Two notes: rising when you scored, level when they did.
+      this.tone(392, t, 0.28, 0.1);
+      this.tone(strength > 0.6 ? 587 : 440, t + 0.16, 0.4, 0.12);
+    } else if (type === 'unlock') {
+      [523, 659, 784].forEach((f, i) => this.tone(f, t + i * 0.14, 0.45, 0.13, 'triangle'));
+    } else if (type === 'swap') {
+      this.tone(880, t, 0.09, 0.07, 'triangle');
+      this.tone(660, t + 0.07, 0.11, 0.07, 'triangle');
+    }
+  }
+
   /** Per-frame: follow the world (brush, sliding stone, queued events). */
   update(world, dt) {
     if (world.sfx.length) {
       for (const ev of world.sfx.splice(0)) {
         if (ev.type === 'clack') this.clack(ev.strength);
-        else if (ev.type === 'end') this.crowdSwell = Math.min(1, this.crowdSwell + ev.strength);
+        else if (ev.type === 'end') {
+          this.crowdSwell = Math.min(1, this.crowdSwell + ev.strength);
+          this.cue('end', ev.strength);
+        } else if (ev.type === 'unlock' || ev.type === 'swap') this.cue(ev.type, ev.strength);
         else if (ev.type === 'throw') this.crowdSwell = Math.min(1, this.crowdSwell + 0.15);
       }
     }
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     const sweeping = world.brush.active;
-    this.sweepGain.gain.setTargetAtTime(sweeping ? 0.16 : 0, t, 0.05);
+    this.sweepGain.gain.setTargetAtTime(sweeping ? 0.11 : 0, t, 0.05);
     let slide = 0;
     if (world.moving) {
       const speed = Math.hypot(world.moving.vx || 0, world.moving.vy || 0);
-      slide = Math.min(0.2, speed * 0.045);
+      slide = Math.min(0.14, speed * 0.035);
     }
     this.slideGain.gain.setTargetAtTime(slide, t, 0.08);
     this.crowdSwell = Math.max(0, this.crowdSwell - dt * 0.35);
-    this.crowdGain.gain.setTargetAtTime(0.035 + this.crowdSwell * 0.11, t, 0.25);
+    this.crowdGain.gain.setTargetAtTime(0.028 + this.crowdSwell * 0.09, t, 0.25);
   }
 }

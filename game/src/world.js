@@ -25,6 +25,7 @@ export function createCup() {
     round: 1, // rink number in the cup run
     champion: false,
     lastParallel: '',
+    parallel: [], // [{a, b, aPts, bPts, rink}] other rinks, this end
     entries: [
       { name: 'YOU', team: 'YOU', pts: 3, wins: 0, delta: 0 },
       ...OPPONENTS.map((o, i) => ({
@@ -42,10 +43,11 @@ function cellIndex(x, y) {
 }
 
 export class World {
-  constructor(seed = 1, rinkIndex = 0, opponentIndex = 0, cup = null) {
+  constructor(seed = 1, rinkIndex = 0, opponentIndex = 0, cup = null, endsTotal = MATCH.ends) {
     this.seed = seed;
     this.rinkIndex = rinkIndex;
     this.opponentIndex = opponentIndex;
+    this.endsTotal = endsTotal; // QUICK 4 or CUP 6, chosen on the title screen
     this.cup = cup || createCup();
     this.cup.round = rinkIndex + 1;
     this.reset();
@@ -80,6 +82,13 @@ export class World {
     this.roadMemory = []; // {team, lane, end, cells}
     this.rivalry = { roadsStolen: [0, 0], guardsHeld: [0, 0], steals: [0, 0], biggestHit: null };
     this.lastEndSummary = null;
+    // Throwing order per team (indices into that team's six stones). The
+    // player may swap the next two stones before a throw; skips do it too.
+    this.order = [[0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 4, 5]];
+    this.stoneSwaps = [0, 0];
+    this.fastForward = false; // ENTER during a slide/AI turn speeds it up
+    this.cup.parallel = [];
+    this.cup.lastParallel = '';
     for (const e of this.cup.entries) e.delta = 0;
     this.time = 0;
     this.moving = null;
@@ -156,7 +165,8 @@ export class World {
   }
 
   nextOpponent() {
-    return OPPONENTS[(this.opponentIndex + 1) % OPPONENTS.length];
+    // Rinks 6-8 are all THE ICEMAN: the champion path ends with him.
+    return OPPONENTS[Math.min(this.rinkIndex + 1, OPPONENTS.length - 1)];
   }
 
   /** Remember which lanes each team has polished, and in which end. */
@@ -262,11 +272,33 @@ export class World {
     // Team without hammer throws first.
     this.turn = this.hammer === 0 ? 1 : 0;
     this.phase = this.turn === 0 ? PHASE_AIM : PHASE_AI;
+    this.fastForward = false;
     if (this.phase === PHASE_AI) this.planAi();
   }
 
   stoneFor(team, index) {
-    return STONES[team * 6 + (index % 6)];
+    return STONES[team * 6 + this.order[team][index % 6]];
+  }
+
+  /** The stone after the current one, or null on the last throw of an end. */
+  nextStone(team = this.turn) {
+    const i = this.thrown[team] + 1;
+    return i < MATCH.stonesPerEnd ? this.stoneFor(team, i) : null;
+  }
+
+  /**
+   * Swap the next two stones in a team's order. The price is wear: throw
+   * the battered one now and save the polished one for the hammer, or the
+   * other way round. Returns {now, saved} or null when no swap is left.
+   */
+  swapNextStone(team) {
+    const i = this.thrown[team];
+    if (i + 1 >= MATCH.stonesPerEnd) return null;
+    const o = this.order[team];
+    [o[i], o[i + 1]] = [o[i + 1], o[i]];
+    this.stoneSwaps[team] += 1;
+    if (!this.staging) this.sfx.push({ type: 'swap', strength: 0.5 });
+    return { now: this.stoneFor(team, i), saved: this.stoneFor(team, i + 1) };
   }
 
   currentStone() {
@@ -434,6 +466,7 @@ export class World {
     if (shot) this.reportShot(shot, thrownTotal);
     this.moving = null;
     this.brush.active = false;
+    this.fastForward = false;
     const done = this.thrown[0] >= MATCH.stonesPerEnd && this.thrown[1] >= MATCH.stonesPerEnd;
     if (done) { this.scoreEnd(); return; }
     this.turn = this.turn === 0 ? 1 : 0;
@@ -551,6 +584,7 @@ export class World {
       them.pts += points[1]; them.delta = points[1];
       const others = this.cup.entries.filter((e) => e !== you && e !== them);
       const parallel = [];
+      this.cup.parallel = [];
       for (let i = 0; i + 1 < others.length; i += 2) {
         const a = others[i]; const b = others[i + 1];
         // Like a real end: one side scores, or it blanks.
@@ -563,6 +597,11 @@ export class World {
         b.pts += bPts; b.delta = bPts;
         const rink = RINKS[(this.rinkIndex + 1 + i / 2) % RINKS.length];
         parallel.push(`${a.team} ${aPts}–${bPts} ${b.team} at ${rink.name}`);
+        this.cup.parallel.push({ a: a.team, b: b.team, aPts, bPts, rink: rink.name });
+      }
+      if (others.length % 2 === 1) {
+        const bye = others[others.length - 1];
+        this.cup.parallel.push({ a: bye.team, b: 'BYE', aPts: 0, bPts: 0, rink: 'scouting your sheet' });
       }
       this.cup.lastParallel = parallel.join(' · ');
     }
@@ -580,7 +619,7 @@ export class World {
   }
 
   nextEnd() {
-    if (this.end >= MATCH.ends) {
+    if (this.end >= this.endsTotal) {
       this.phase = PHASE_OVER;
       this.phaseTime = 0;
       // Match result on the cup table: win bonus, and the final rink
@@ -592,6 +631,7 @@ export class World {
         if (this.score[0] > this.score[1]) {
           you.pts += 3; you.wins += 1;
           if (this.rinkIndex >= RINKS.length - 1) this.cup.champion = true;
+          if (!this.staging) this.sfx.push({ type: 'unlock', strength: 1 });
         } else if (this.score[1] > this.score[0]) {
           them.pts += 3; them.wins += 1;
         } else { you.pts += 1; them.pts += 1; }
@@ -651,18 +691,67 @@ export class World {
       targetY = SHEET.teeY + (this.rand() - 0.5) * 0.8;
     }
     // Name what the skip is doing with your road, so the banner can say it.
+    // This is not draw-only any more: takeouts come down your road for
+    // revenge, guards get planted ON your road to close it, and keepers
+    // refuse the road whatever the shot.
     let memory = null;
     const nearRoad = this.rememberedRoad(0, targetX);
-    if (nearRoad && this.laneSlick(targetX) > 0.28 && opp.style !== 'keeper') {
+    const yourBestRoad = this.roadMemory.filter((r) => r.team === 0)
+      .sort((a, b) => b.cells - a.cells)[0] || null;
+    if (kind === 'guard' && yourBestRoad && opp.style !== 'keeper'
+      && this.laneSlick(yourBestRoad.lane) > 0.3 && this.rand() < 0.75) {
+      // Plant the guard right on the lane you polished: your draw road
+      // becomes the thing you have to curl around.
+      targetX = yourBestRoad.lane;
+      memory = { action: 'blocks', builtEnd: yourBestRoad.end, lane: yourBestRoad.lane };
+    } else if ((kind === 'takeout' || kind === 'peel') && nearRoad
+      && this.laneSlick(targetX) > 0.26 && opp.style !== 'keeper') {
+      memory = {
+        action: this.rivalry.roadsStolen[1] > 0 ? 'owes' : 'revenge',
+        builtEnd: nearRoad.end, lane: nearRoad.lane,
+      };
+    } else if (nearRoad && this.laneSlick(targetX) > 0.28 && opp.style !== 'keeper') {
       memory = { action: 'rides', builtEnd: nearRoad.end, lane: nearRoad.lane };
     } else if (opp.style === 'keeper') {
-      const refused = this.roadMemory.filter((r) => r.team === 0)
-        .sort((a, b) => b.cells - a.cells)[0];
+      const refused = yourBestRoad;
       if (refused && Math.abs(refused.lane - targetX) > 0.7 && this.laneSlick(refused.lane) > 0.3) {
+        memory = { action: 'refuses', builtEnd: refused.end, lane: refused.lane };
+      } else if (refused && (kind === 'takeout' || kind === 'peel')
+        && Math.abs(refused.lane - targetX) <= 0.7) {
+        // Even the takeout comes in off the rough side, never down your road.
         memory = { action: 'refuses', builtEnd: refused.end, lane: refused.lane };
       }
     }
-    this.aiPlan = { kind, targetX, targetY, memory, delay: 1.1 + this.rand() * 0.7 };
+    // Stone order by wear: the skip reads the granite before throwing.
+    // Takeouts want heavy and unchipped; draws want polished and true;
+    // guards are where a battered stone gets spent to save a good one.
+    let stoneSwap = null;
+    const next = this.nextStone(1);
+    if (next) {
+      const scoreFor = (def) => {
+        const w = this.wearOf(def.name);
+        if (kind === 'takeout' || kind === 'peel') {
+          return (def.kg - 19) * 1.6 - w.chip * 1.5 - w.scratch * 0.5 + w.polish * 0.2;
+        }
+        if (kind === 'guard') return w.chip * 1.2 + w.scratch * 0.6 - w.polish * 0.9;
+        return w.polish * 1.3 - w.chip * 1.8 - w.scratch * 0.8 + (19 - def.kg) * 0.3;
+      };
+      const cur = this.currentStone();
+      if (scoreFor(next) > scoreFor(cur) + 0.55) {
+        const swapped = this.swapNextStone(1);
+        if (swapped) {
+          stoneSwap = {
+            now: swapped.now.name, saved: swapped.saved.name,
+            nowLabel: this.wearLabel(swapped.now.name),
+            savedLabel: this.wearLabel(swapped.saved.name),
+          };
+        }
+      }
+    }
+    this.aiPlan = {
+      kind, targetX, targetY, memory, stoneSwap,
+      delay: 0.8 + this.rand() * 0.55,
+    };
   }
 
   aiThrow() {
@@ -690,12 +779,34 @@ export class World {
     power = Math.max(0.3, Math.min(1, power));
     const stone = this.throwStone(1, angle, power, curlDir);
     stone.aiKind = plan.kind;
+    if (plan.stoneSwap) {
+      const sw = plan.stoneSwap;
+      this.pushBanner(`${opp.name} SWAPS TO ${sw.now}`,
+        `${sw.nowLabel.toLowerCase()} now — saves ${sw.saved} (${sw.savedLabel.toLowerCase()}) for later`, 1, 2.8);
+      this.addLedger(`${opp.name} SWAPPED STONES`,
+        `${sw.now} thrown, ${sw.saved} saved — wear decides the order`, 1);
+    }
     if (plan.memory && plan.memory.action === 'rides') {
       this.pushBanner(`${opp.name} RIDES YOUR ROAD`,
         `built in end ${plan.memory.builtEnd} — ${def.name} runs long and barely bends`, 1, 3.0);
     } else if (plan.memory && plan.memory.action === 'refuses') {
       this.pushBanner(`${opp.name} REFUSES YOUR ROAD`,
         `built in end ${plan.memory.builtEnd} — ${def.name} takes the rough ice instead`, 1, 3.0);
+    } else if (plan.memory && plan.memory.action === 'revenge') {
+      this.pushBanner(`REVENGE DOWN YOUR ROAD`,
+        `${opp.name} sends ${def.name} down the lane you built in end ${plan.memory.builtEnd}`, 1, 3.0);
+      this.addLedger(`${opp.name} TOOK REVENGE`,
+        `takeout down your end-${plan.memory.builtEnd} road`, 1);
+    } else if (plan.memory && plan.memory.action === 'owes') {
+      this.pushBanner(`${opp.team} OWES YOU A ROAD`,
+        `${opp.name} collects — ${def.name} comes down your end-${plan.memory.builtEnd} lane`, 1, 3.0);
+      this.addLedger(`${opp.team} OWED YOU A ROAD`,
+        `collected with ${def.name} in end ${this.end}`, 1);
+    } else if (plan.memory && plan.memory.action === 'blocks') {
+      this.pushBanner(`${opp.name} GUARDS YOUR ROAD`,
+        `${def.name} planted on the lane you built in end ${plan.memory.builtEnd}`, 1, 3.0);
+      this.addLedger(`${opp.name} BLOCKED YOUR ROAD`,
+        `guard planted on your end-${plan.memory.builtEnd} lane`, 1);
     }
     // The opponent sweeps by style, visibly: highway sends two sweepers the
     // whole way (builds the road), thief sweeps low only while riding polish,
@@ -713,7 +824,7 @@ export class World {
    * A forecast never mutates the ice or the stone's condition.
    */
   forecast(angle, power, curlDir, opts = {}) {
-    const def = this.currentStone();
+    const def = opts.def || this.currentStone();
     const speed = 2.9 + power * 4.05;
     const s = {
       def, team: this.turn, x: 0, y: 0.6,
@@ -752,6 +863,7 @@ export class World {
 
   step(dt, input = {}) {
     dt *= 1.45; // match pace: a draw takes ~9 s of wall time
+    if (this.fastForward) dt *= 2.3; // ENTER: hurry this stone along
     this.time += dt;
     this.phaseTime += dt;
     if (this.banner && this.time > this.banner.until) {
@@ -766,7 +878,7 @@ export class World {
     }
     // The end panel carries the cup table and the ledger — give it time
     // to be read (click / enter skips it, see main.js).
-    if (this.phase === PHASE_END && this.phaseTime > 7.5) this.nextEnd();
+    if (this.phase === PHASE_END && this.phaseTime > 6.5) this.nextEnd();
 
     // Brush: player sweeps with input.sweep while own stone slides;
     // the opponent sweeps its own stone by style.

@@ -13,28 +13,40 @@ chapel hall, a foundry, and the Long House — each drawn as its own place
 with its own crowd, boards, and texture showing through the ice. 12 named
 stones, each with its own band mark and handle; 6 skips in their own kit
 who visibly build roads with two sweepers, guard rough ice with the brush
-planted, or steal yours. Six ends a match, hammer, guards, takeouts,
+planted, or steal yours. Hammer, guards, takeouts,
 draws to the button — and a forecast that prices every throw before you
 release it.
 
 It is all one **Long House Cup**: you and the six skips on a single table,
-played across the eight rinks. Points scored in an end are cup points, the
-other skips score in parallel matches on the other rinks while you play,
-winning a match unlocks the next rink and the next skip, and losing means
-a rematch. The table moves end by end, on screen.
+played across the eight rinks, drawn as a champion-path ladder of eight
+mini houses with the skip waiting at each — the last three rinks are all
+THE ICEMAN. Points scored in an end are cup points, the other skips score
+in parallel matches on the other rinks while you play (a live scoreboard,
+not a footnote), winning a match unlocks the next rink, and losing means
+a rematch. The table moves end by end, on screen. Matches are QUICK
+(4 ends) or CUP (6 ends), chosen on the title screen; ENTER fast-forwards
+a sliding stone, and the camera pushes in on the house as the stone
+arrives so the rings and the granite fill the frame.
 
 The granite remembers too. Stones chip on hard takeouts, scratch on rough
 ice, and polish on swept roads — visibly, and in the physics: a chipped
-stone curls more and runs short for the rest of the match. Skips remember
-the roads you built in earlier ends: thieves aim straight for them and say
-so, keepers steer off them onto rough ice. Every throw is a priced fork,
-forecast both ways — sweep for metres now and leave a polished road your
-opponent can ride, or save the ice and keep the rough lane yours. A story
-ledger keeps the steals, road thefts, guards held, and biggest hits by
-name. Procedural sound throughout: brush, granite rumble, clack, crowd.
+stone curls more and runs short for the rest of the match. Before any
+throw you may swap your next two stones (Q, or click the swap button):
+throw the battered one now and save the polished one for the hammer, with
+both forecasts priced on the panel. Skips read the granite the same way
+and swap their own order, saying so when they do. They also remember the
+roads you built in earlier ends — thieves ride them, keepers refuse them,
+takeouts come down them for revenge ("OWES YOU A ROAD"), and guards get
+planted right on your polished lane to close it. Every throw is a priced
+fork, forecast both ways — sweep for metres now and leave a polished road
+your opponent can ride, or save the ice and keep the rough lane yours. A
+story ledger keeps the steals, road thefts, guards held, swaps, and
+biggest hits by name. Procedural sound throughout: brush, granite rumble,
+clack, crowd, end and cup-unlock cues, kept at conservative gains.
 
 Mouse aims, hold and release sets weight, A/D sets curl, hold SPACE to
-sweep, M mutes.
+sweep, Q swaps stones, 1/2 picks QUICK or CUP on the title screen, ENTER
+fast-forwards, M mutes.
 
 ## Run it
 

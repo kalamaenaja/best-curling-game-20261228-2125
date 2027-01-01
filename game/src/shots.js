@@ -71,6 +71,7 @@ function place(world, team, stoneIndex, x, y) {
 }
 
 export function stageShot(name, world) {
+  world.snapCamera = true; // staged frame gets its final framing at once
   if (name === 'takeout') {
     // A full house at the foundry, then the takeout that clears it —
     // mid-collision frame, impact starburst still up.
@@ -136,6 +137,11 @@ export function stageShot(name, world) {
     setCup(world, { YOU: 12, AHL: 15, ICEMAN: 16, HALE: 13, LIND: 14, PETTER: 10, VOSS: 9 });
     world.ledger = [
       { end: 2, title: 'YOU STOLE END 2', detail: 'scored 2 without the hammer', team: 0 },
+    ];
+    world.cup.parallel = [
+      { a: 'VOSS', b: 'PETTER', aPts: 1, bPts: 0, rink: RINKS[4].name },
+      { a: 'LIND', b: 'HALE', aPts: 0, bPts: 2, rink: RINKS[5].name },
+      { a: 'ICEMAN', b: 'BYE', aPts: 0, bPts: 0, rink: 'scouting' },
     ];
     world.thrown = [2, 2];
     world.turn = 1;
@@ -217,7 +223,7 @@ export function stageShot(name, world) {
   for (let i = 0; i < 60 * 30; i += 1) {
     world.step(STEP, {});
     const s = world.moving;
-    if (s && s.y > 17.2) break;
+    if (s && s.y > 20.5) break;
     if (world.phase !== PHASE_SLIDE) break;
   }
   world.banner = {

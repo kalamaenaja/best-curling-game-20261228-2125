@@ -15,6 +15,13 @@ export const SHEET = {
   stoneR: 0.145,
 };
 
+// Pace choice on the title screen: QUICK keeps the cup but shortens the
+// match; CUP is the full six ends. Default is CUP.
+export const PACES = [
+  { id: 'quick', ends: 4, label: 'QUICK · 4 ENDS', key: '1' },
+  { id: 'cup', ends: 6, label: 'CUP · 6 ENDS', key: '2' },
+];
+
 export const MATCH = {
   ends: 6,
   stonesPerEnd: 6, // per team, thrown alternately

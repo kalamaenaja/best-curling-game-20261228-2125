@@ -1,9 +1,12 @@
 // Boot, fixed-step loop, screen flow, and the ?shot= / ?seed= / ?rink= hooks the
-// dossier screenshots use. A match is 6 ends against one skip at one rink;
-// winning (or pressing enter) moves you to the next rink and the next skip.
-import { OPPONENTS, RINKS, STEP, VIEW } from './config.js';
+// dossier screenshots use. A match is QUICK 4 ends or CUP 6 ends (chosen on
+// the title screen) against one skip at one rink; winning moves you to the
+// next rink. Q swaps your next two stones; ENTER fast-forwards a slide.
+import { OPPONENTS, PACES, RINKS, STEP, VIEW } from './config.js';
 import { Input } from './input.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, render } from './render.js';
+import {
+  ORDER_BUTTON, PACE_BUTTONS, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, render,
+} from './render.js';
 import { stageShot } from './shots.js';
 import { Sound } from './sound.js';
 import { PHASE_AIM, PHASE_END, PHASE_OVER, PHASE_SLIDE, World, createCup } from './world.js';
@@ -20,14 +23,15 @@ let opponentIndex = Number.parseInt(params.get('skip') || '0', 10) || 0;
 // The cup table persists across matches; winning unlocks the next rink.
 let cup = createCup();
 let matchCount = 0;
-let world = new World(seed, rinkIndex, opponentIndex, cup);
+let paceEnds = 6; // CUP by default; QUICK is 4
+let world = new World(seed, rinkIndex, opponentIndex, cup, paceEnds);
 let screen = SCREEN_TITLE;
 
 const shot = params.get('shot');
 if (shot) {
   if (shot === 'rink' && !params.get('rink')) {
     rinkIndex = 2; opponentIndex = 2;
-    world = new World(seed, rinkIndex, opponentIndex, cup);
+    world = new World(seed, rinkIndex, opponentIndex, cup, paceEnds);
   }
   screen = stageShot(shot, world).screen;
 }
@@ -60,7 +64,7 @@ window.addEventListener('resize', fitCanvas);
 fitCanvas();
 
 function announce() {
-  status.textContent = `End ${world.end} of 6. Score you ${world.score[0]}, `
+  status.textContent = `End ${world.end} of ${world.endsTotal}. Score you ${world.score[0]}, `
     + `${world.opponent.name} ${world.score[1]}. `
     + (world.phase === PHASE_AIM ? `${world.currentStone().name} to throw.` : '');
 }
@@ -76,33 +80,63 @@ function frame(now) {
   if (dt > 0.25) dt = 0.25;
   accumulator += dt;
 
+  const inRect = (r) => input.mouseX >= r.x && input.mouseX <= r.x + r.w
+    && input.mouseY >= r.y && input.mouseY <= r.y + r.h;
   if (screen === SCREEN_TITLE) {
-    if (input.takePressed('enter') || input.takePressed('pointer')) {
+    // 1/2 or clicking a pace button chooses; ENTER / other click plays.
+    let chosePace = false;
+    PACES.forEach((pace, i) => {
+      if (input.takePressed(pace.key)) chosePace = pace;
+    });
+    if (input.pressed.has('pointer')) {
+      const hit = PACES.findIndex((pace, i) => inRect(PACE_BUTTONS[i]));
+      if (hit >= 0) { chosePace = PACES[hit]; input.cancelHold(); }
+    }
+    if (chosePace) {
+      paceEnds = chosePace.ends;
+      world.endsTotal = paceEnds;
+      input.clearPressed();
+    } else if (input.takePressed('enter') || input.takePressed('pointer')) {
       screen = SCREEN_PLAY;
       input.clearPressed();
     }
   } else if (world.phase === PHASE_OVER) {
     screen = SCREEN_OVER;
+    PACES.forEach((pace) => {
+      if (input.takePressed(pace.key)) paceEnds = pace.ends;
+    });
     if (input.takePressed('enter') || input.takePressed('pointer')) {
       if (cup.champion) {
         cup = createCup();
         rinkIndex = 0; opponentIndex = 0;
       } else if (world.score[0] > world.score[1]) {
         rinkIndex = (rinkIndex + 1) % RINKS.length;
-        opponentIndex = (opponentIndex + 1) % OPPONENTS.length;
+        opponentIndex = Math.min(rinkIndex, OPPONENTS.length - 1);
       }
       // A loss or a tie is a rematch on the same rink against the same skip.
       matchCount += 1;
-      world = new World(seed + rinkIndex * 31 + matchCount * 101, rinkIndex, opponentIndex, cup);
+      world = new World(seed + rinkIndex * 31 + matchCount * 101,
+        rinkIndex, opponentIndex, cup, paceEnds);
       screen = SCREEN_PLAY;
       input.clearPressed();
     }
+  } else if ((world.phase === PHASE_SLIDE || world.phase === 'ai') && !shot
+    && input.takePressed('enter')) {
+    world.fastForward = true;
+    input.clearPressed();
   } else if (world.phase === PHASE_END && !shot) {
     if (input.takePressed('enter') || input.takePressed('pointer')) {
       world.nextEnd();
       input.clearPressed();
     }
   } else if (world.phase === PHASE_AIM && !shot) {
+    // Stone order: Q or clicking the swap button trades the next two
+    // stones (wear is the price). A button click is never a throw.
+    if (input.takePressed('q')) world.swapNextStone(0);
+    if (input.pressed.has('pointer') && inRect(ORDER_BUTTON)) {
+      world.swapNextStone(0);
+      input.cancelHold();
+    }
     world.aim.angle = input.aimAngle();
     world.aim.curl = input.curl;
     if (input.holding) {
