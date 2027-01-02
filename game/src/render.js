@@ -57,10 +57,10 @@ function updateCamera(world, screen) {
   if (screen === SCREEN_PLAY && world.phase === PHASE_AIM) {
     zoom = 1.42; tx = 600; ty = 322; // house big, fork panel owns the bottom
   } else if (screen === SCREEN_PLAY && world.phase === PHASE_AI) {
-    zoom = 1.3; tx = 790; ty = 332; // cup panel owns the left
+    zoom = 1.52; tx = 800; ty = 348; // cup panel owns the left, house giant
   } else if (screen === SCREEN_PLAY && world.phase === PHASE_SLIDE && world.moving) {
     const st = world.moving;
-    zoom = 1.18 + 0.62 * clamp01((st.y - 16) / 17); // 1.18 wide -> 1.8 on the house
+    zoom = 1.18 + 0.84 * clamp01((st.y - 16) / 17); // 1.18 wide -> 2.02 on the house
     fx = st.x * 0.6;
     fy = Math.max(26, Math.min(SHEET.teeY, st.y + 9));
     ty = 372;
@@ -2288,23 +2288,31 @@ function drawBanner(ctx, world) {
   const quoteText = callout && quote ? `\u201c${quote}\u201d — ${world.opponent.name}` : '';
   ctx.font = `italic 600 20px ${FONT}`;
   const quoteW = quoteText ? ctx.measureText(quoteText).width : 0;
-  // The miss-audit line rides inside the same banner — one queue, one
-  // box, forecast vs actual under the consequence it explains.
-  let auditSize = 20;
+  // The miss-audit rides inside the same banner — one queue, one box,
+  // forecast vs actual under the consequence it explains. It wraps at
+  // its own dash into two lines at full size instead of shrinking
+  // into microtext: forecast/actual first, cause and profit second.
+  let auditLines = [];
+  let auditSize = 19;
   if (audit) {
+    const cut = audit.indexOf(' \u2014 ');
+    auditLines = cut > 0 ? [audit.slice(0, cut), audit.slice(cut + 3)] : [audit];
     ctx.font = `800 ${auditSize}px ${FONT_UI}`;
-    while (ctx.measureText(audit).width > maxW && auditSize > 15) {
+    while (Math.max(...auditLines.map((l) => ctx.measureText(l).width)) > maxW
+      && auditSize > 16) {
       auditSize -= 1;
       ctx.font = `800 ${auditSize}px ${FONT_UI}`;
     }
   }
-  const auditW = audit ? ctx.measureText(audit).width : 0;
+  const auditW = audit
+    ? Math.max(...auditLines.map((l) => ctx.measureText(l).width)) : 0;
   const leftLimit = world.phase === PHASE_AIM ? 404 : 16; // ice-report chip owns top-left
   const w = Math.min(rightLimit - leftLimit,
     Math.max(titleW, subW, quoteW, auditW, 440) + (callout ? 118 : 60));
   const x = Math.max(leftLimit, Math.min(rightLimit - w, centre - w / 2));
-  const h = (callout && quote ? 108 : 88) + (audit ? 30 : 0);
-  const y = world.phase === PHASE_AIM || world.phase === PHASE_AI ? 104 : VIEW.height - 132;
+  const h = (callout && quote ? 108 : 88) + (audit ? auditLines.length * 27 + 8 : 0);
+  const y = world.phase === PHASE_AIM || world.phase === PHASE_AI ? 104
+    : VIEW.height - 132 - (audit ? auditLines.length * 27 - 22 : 0);
   panel(ctx, x, y, w, h, team === 2 ? 'rgba(46,58,72,0.97)' : team === 0 ? 'rgba(120,28,18,0.95)' : 'rgba(16,52,96,0.95)',
     callout ? '#f2c94c' : 'rgba(255,255,255,0.45)');
   const tx = x + w / 2 + (callout ? 34 : 0);
@@ -2326,9 +2334,10 @@ function drawBanner(ctx, world) {
     text(ctx, title, tx, y + 31, titleSize, '#ffffff');
     text(ctx, sub, tx, y + 64, subSize, '#ffe9c9', 'center', FONT_UI, 600);
   }
-  if (audit) {
-    text(ctx, audit, tx, y + h - 17, auditSize, '#ffd98a', 'center', FONT_UI, 800);
-  }
+  auditLines.forEach((line, i) => {
+    text(ctx, line, tx, y + h - 14 - (auditLines.length - 1 - i) * 27,
+      auditSize, '#ffd98a', 'center', FONT_UI, 800);
+  });
 }
 
 /** The cup while the opponent thinks: table, parallel rinks, bracket, ledger. */
@@ -2417,7 +2426,7 @@ function drawEndPanel(ctx, world) {
     const metres = kind === 'refused'
       ? Math.max(...acts.map((a) => a.metres))
       : acts.reduce((sum, a) => sum + a.metres, 0);
-    return `${names} ${verb} ×${acts.length} (${metres} m)`;
+    return `${names} ${verb} ${acts.length} times (${metres} m)`;
   };
   const roadRows = [
     ['built', `you ${roads.built[0]} m — ${opp.team} ${roads.built[1]} m`],
@@ -2435,7 +2444,7 @@ function drawEndPanel(ctx, world) {
   }
   const ice = world.iceReport();
   roadRows.push(['ice report',
-    `rough ${ice.roughPct}% · slick ${ice.slickPct}% · ×${ice.roughenRate} roughen`]);
+    `rough ${ice.roughPct}% · slick ${ice.slickPct}% · ${ice.roughenWord}`]);
   roadRows.forEach((row, i) => {
     const ry = gy + 30 + i * 29;
     text(ctx, row[0], x + 428, ry, 18, '#8fa3ba', 'left', FONT_UI, 600);
@@ -2532,7 +2541,7 @@ function drawRecords(ctx, world) {
   const rec = world.cup.records || {};
   ctx.fillStyle = 'rgba(6,10,16,0.72)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-  const x = 170; const y = 92; const w = 940; const h = 616;
+  const x = 170; const y = 104; const w = 940; const h = 584;
   panel(ctx, x, y, w, h, 'rgba(13,19,27,0.99)', 'rgba(242,201,76,0.7)');
   text(ctx, 'CUP RECORDS', VIEW.width / 2, y + 46, 46, '#f2c94c', 'center', FONT, 700);
   text(ctx, 'what the ice remembers about you', VIEW.width / 2, y + 86, 21, '#aebfd2', 'center', FONT, 400);
@@ -2722,8 +2731,7 @@ function drawAim(ctx, world) {
   }
   text(ctx, stoneNote, 50, VIEW.height - 270, noteSize, '#c8d4e2', 'left', FONT_UI, 600);
   const cond = world.iceCondition();
-  const ice = world.iceReport();
-  const iceLine = `ICE: ${world.conditionLabel()} — ${cond.effect} · rough ${ice.roughPct}% slick ${ice.slickPct}%`;
+  const iceLine = `ICE: ${world.conditionLabel()} — ${cond.effect}`;
   let iceSize = 19;
   ctx.font = `700 ${iceSize}px ${FONT_UI}`;
   while (ctx.measureText(iceLine).width > 566 && iceSize > 15) {
@@ -3090,7 +3098,7 @@ function drawConditionChip(ctx, world) {
   // roughening rate. No second HUD box for the same ice.
   const ice = world.iceReport();
   const label = `ICE REPORT · ${world.conditionLabel()}`;
-  const sub = `rough ${ice.roughPct}% · slick ${ice.slickPct}% · roughens ×${ice.roughenRate}/end`;
+  const sub = `rough ${ice.roughPct}% · slick ${ice.slickPct}% · ${ice.roughenWord}`;
   ctx.font = `800 20px ${FONT_UI}`;
   const w1 = ctx.measureText(label).width;
   ctx.font = `700 17px ${FONT_UI}`;

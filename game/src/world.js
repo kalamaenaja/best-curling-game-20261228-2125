@@ -363,10 +363,19 @@ export class World {
     }
     const roughPct = Math.round((rough / total) * 100);
     const slickPct = Math.round((slick / total) * 100);
+    // Rates are named in words, never printed as a multiplier: the
+    // lake roughens fastest, the chapel barely roughens at all.
+    const roughenWord = this.rink.roughen <= 0.65 ? 'barely roughens'
+      : this.rink.roughen <= 0.95 ? 'roughens slowly'
+        : this.rink.roughen <= 1.15 ? 'roughens steady'
+          : this.rink.roughen <= 1.35 ? 'roughens fast' : 'roughens fastest';
+    const polishWord = this.rink.polish <= 0.9 ? 'takes polish slowly'
+      : this.rink.polish <= 1.05 ? 'takes polish steady'
+        : this.rink.polish <= 1.2 ? 'takes polish eagerly' : 'takes polish fast';
     return {
-      roughPct, slickPct,
+      roughPct, slickPct, roughenWord, polishWord,
       roughenRate: this.rink.roughen, polishRate: this.rink.polish,
-      line: `rough ${roughPct}% · slick roads ${slickPct}% · roughens ×${this.rink.roughen.toFixed(2).replace(/0$/, '')}/end · polish ×${this.rink.polish.toFixed(2).replace(/0$/, '')}`,
+      line: `rough ${roughPct}% · slick roads ${slickPct}% · ${roughenWord} · ${polishWord}`,
     };
   }
 
@@ -530,14 +539,14 @@ export class World {
       return {
         key: `road-war:${yourRoad.lane}`, team: 1,
         title: `THE ROAD WAR — ${opp.team} OWNS YOUR LANE`,
-        detail: `your end-${yourRoad.end} road · ${this.laneRoadMetres(yourRoad.lane)} m of polish · ridden ${this.rivalry.roadsStolen[1]}× by ${opp.team}`,
+        detail: `your end-${yourRoad.end} road · ${this.laneRoadMetres(yourRoad.lane)} m of polish · ridden ${this.rivalry.roadsStolen[1] === 1 ? 'once' : `${this.rivalry.roadsStolen[1]} times`} by ${opp.team}`,
       };
     }
     if (theirRoad && this.rivalry.roadsStolen[0] > 0) {
       return {
         key: `road-war-you:${theirRoad.lane}`, team: 0,
         title: `THE ROAD WAR — YOU OWN ${opp.team}'S LANE`,
-        detail: `their end-${theirRoad.end} road · ${this.laneRoadMetres(theirRoad.lane)} m of polish · ridden ${this.rivalry.roadsStolen[0]}× by you`,
+        detail: `their end-${theirRoad.end} road · ${this.laneRoadMetres(theirRoad.lane)} m of polish · ridden ${this.rivalry.roadsStolen[0] === 1 ? 'once' : `${this.rivalry.roadsStolen[0]} times`} by you`,
       };
     }
     if (yourRoad && opp.style === 'keeper') {

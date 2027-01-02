@@ -137,12 +137,17 @@ export function stageShot(name, world) {
     world.thrown = [4, 4]; // next player stone is BRUNO, takeout weight
     world.turn = 0;
     world.phase = PHASE_AIM;
-    world.throwStone(0, Math.atan2(0.72, SHEET.teeY), 0.93, 1);
-    // Step until just after first contact.
+    // Aimed at HILDA herself (the old line clipped JUNO behind her
+    // while the banner named Hilda — the frame must prove its words).
+    world.throwStone(0, Math.atan2(0.4, SHEET.teeY), 0.93, 1);
+    // Step to contact, then a beat past it so Hilda is visibly
+    // leaving the house under the starburst, not still sitting shot.
+    let afterHit = 0;
     for (let i = 0; i < 60 * 30; i += 1) {
       world.step(STEP, { sweep: world.moving && world.moving.y < 23 });
       const s = world.moving;
-      if (s && s.hit.length > 0 && s.y > SHEET.teeY - 0.35) break;
+      if (s && s.hit.length > 0) afterHit += 1;
+      if (afterHit > 16) break;
       if (world.phase !== PHASE_SLIDE) break;
     }
     world.banner = {

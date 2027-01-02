@@ -79,7 +79,7 @@ the two ices read apart at a glance, before any label speaks.
 Every end is also a named duel, derived live from who owns which lane:
 THE FIRST ROAD while nobody owns the ice, THE ROAD WAR when a skip rides
 the lane you polished ("LIND OWNS YOUR LANE — your end-2 road, 28 m of
-polish, ridden 1×"), THE BLOCKADE when a guard is planted on your road
+polish, ridden once"), THE BLOCKADE when a guard is planted on your road
 and the lane closes, THE COLD WAR when a keeper refuses your road
 outright, THE LAST ROAD when the final stones decide it. The duel is the
 top-bar headline every frame and is announced through the one banner
