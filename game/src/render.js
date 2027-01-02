@@ -1811,14 +1811,23 @@ function drawTopBar(ctx, world) {
   text(ctx, String(world.score[0]), 118, 74, 31, '#ffffff');
   text(ctx, opp.team, VIEW.width - 118, 42, 27, '#8fc3f2');
   text(ctx, String(world.score[1]), VIEW.width - 118, 74, 31, '#ffffff');
-  text(ctx, `END ${Math.min(world.end, world.endsTotal)} OF ${world.endsTotal}`, VIEW.width / 2, 41, 28, '#ffffff');
+  // The named duel of this end is the headline — road ownership, live.
+  const duel = world.duelState();
+  let duelSize = 27;
+  ctx.font = `800 ${duelSize}px ${FONT_UI}`;
+  while (ctx.measureText(duel.title).width > 560 && duelSize > 20) {
+    duelSize -= 1;
+    ctx.font = `800 ${duelSize}px ${FONT_UI}`;
+  }
+  text(ctx, duel.title, VIEW.width / 2, 37, duelSize,
+    duel.team === 0 ? '#ffb3a3' : duel.team === 1 ? '#8fc3f2' : '#ffffff');
   const hammerTeam = world.hammer === 0 ? 'YOUR HAMMER' : `${opp.team} HAMMER`;
   const rematches = world.rematchCount ? world.rematchCount() : 0;
   const finalTag = world.rinkIndex >= RINKS.length - 1 ? 'THE FINAL · ' : '';
   const rematchTag = rematches > 0
-    ? ` · REMATCH ${rematches + 1} · ${opp.team} +${Math.min(6, rematches * 2)}% SHARPER` : '';
-  text(ctx, `${finalTag}${hammerTeam} · ${world.endsTotal === 4 ? 'QUICK' : 'CUP'} · TABLE ${ordinal(world.cupPosition())} OF 7 · RINK ${world.rinkIndex + 1}/8${rematchTag}`,
-    VIEW.width / 2, 72, rematchTag ? 18 : 20, '#f2c94c');
+    ? ` · REMATCH ${rematches + 1} +${Math.min(6, rematches * 2)}%` : '';
+  text(ctx, `${finalTag}END ${Math.min(world.end, world.endsTotal)} OF ${world.endsTotal} · ${hammerTeam} · TABLE ${ordinal(world.cupPosition())} OF 7 · RINK ${world.rinkIndex + 1}/8${rematchTag}`,
+    VIEW.width / 2, 72, 19, '#f2c94c');
   for (let team = 0; team < 2; team += 1) {
     const left = MATCH.stonesPerEnd - world.thrown[team];
     const baseX = team === 0 ? 215 : VIEW.width - 215;
@@ -1838,7 +1847,8 @@ function drawTopBar(ctx, world) {
  *  lower-third over the empty foreground ice, clear of the house. */
 function drawBanner(ctx, world) {
   if (!world.banner || world.phase === PHASE_END) return;
-  const { title, sub, team } = world.banner;
+  const { title, sub, team, kind, quote } = world.banner;
+  const callout = kind === 'callout';
   // During the opponent's turn the cup table owns the left side, so the
   // banner shifts right instead of stacking over it.
   const centre = world.phase === PHASE_AI ? 806 : VIEW.width / 2;
@@ -1856,13 +1866,34 @@ function drawBanner(ctx, world) {
     subSize -= 1;
     ctx.font = `600 ${subSize}px ${FONT_UI}`;
   }
-  const w = Math.max(titleW, ctx.measureText(sub).width, 440) + 60;
+  const quoteText = callout && quote ? `\u201c${quote}\u201d — ${world.opponent.name}` : '';
+  ctx.font = `italic 600 20px ${FONT}`;
+  const quoteW = quoteText ? ctx.measureText(quoteText).width : 0;
+  const w = Math.max(titleW, ctx.measureText(sub).width, quoteW, 440) + (callout ? 118 : 60);
   const x = Math.max(16, Math.min(VIEW.width - w - 16, centre - w / 2));
+  const h = callout && quote ? 108 : 88;
   const y = world.phase === PHASE_AIM || world.phase === PHASE_AI ? 104 : VIEW.height - 132;
-  panel(ctx, x, y, w, 88, team === 2 ? 'rgba(46,58,72,0.97)' : team === 0 ? 'rgba(120,28,18,0.95)' : 'rgba(16,52,96,0.95)',
-    'rgba(255,255,255,0.45)');
-  text(ctx, title, x + w / 2, y + 31, titleSize, '#ffffff');
-  text(ctx, sub, x + w / 2, y + 64, subSize, '#ffe9c9', 'center', FONT_UI, 600);
+  panel(ctx, x, y, w, h, team === 2 ? 'rgba(46,58,72,0.97)' : team === 0 ? 'rgba(120,28,18,0.95)' : 'rgba(16,52,96,0.95)',
+    callout ? '#f2c94c' : 'rgba(255,255,255,0.45)');
+  const tx = x + w / 2 + (callout ? 34 : 0);
+  if (callout) {
+    // Speech chip: the skip's face-mark beside their named act.
+    const ax = x + 44; const ay = y + h / 2;
+    ctx.beginPath(); ctx.arc(ax, ay, 27, 0, Math.PI * 2);
+    ctx.fillStyle = world.opponent.outfit.coat; ctx.fill();
+    ctx.strokeStyle = '#f2c94c'; ctx.lineWidth = 3; ctx.stroke();
+    const initials = world.opponent.name.split(' ')
+      .map((part) => part[0]).slice(0, 2).join('');
+    text(ctx, initials, ax, ay + 1, 21, '#ffffff');
+  }
+  if (callout && quote) {
+    text(ctx, title, tx, y + 27, Math.min(titleSize, 33), '#ffffff');
+    text(ctx, quoteText, tx, y + 59, 20, '#f2c94c', 'center', FONT, 600);
+    text(ctx, sub, tx, y + 87, Math.min(subSize, 20), '#ffe9c9', 'center', FONT_UI, 600);
+  } else {
+    text(ctx, title, tx, y + 31, titleSize, '#ffffff');
+    text(ctx, sub, tx, y + 64, subSize, '#ffe9c9', 'center', FONT_UI, 600);
+  }
 }
 
 /** The cup while the opponent thinks: table, parallel rinks, bracket, ledger. */
@@ -1953,7 +1984,7 @@ function drawEndPanel(ctx, world) {
   text(ctx, nextText, VIEW.width / 2, y + h - 26, 19, '#f2c94c', 'center', FONT_UI, 700);
 }
 
-export const ORDER_BUTTON = { x: 40, y: VIEW.height - 144, w: 586, h: 52 };
+export const ORDER_BUTTON = { x: 40, y: VIEW.height - 132, w: 586, h: 52 };
 export const RESET_BUTTON = { x: 884, y: 140, w: 176, h: 46 };
 export const RECORDS_BUTTON = { x: 220, y: 140, w: 196, h: 46 };
 export const CONTRAST_BUTTON = { x: 1004, y: 600, w: 192, h: 38 };
@@ -2076,27 +2107,98 @@ function drawAim(ctx, world) {
   const def = world.currentStone();
   const fc = world.forecast(world.aim.angle, world.aim.power, world.aim.curl);
   const fcSweep = world.forecast(world.aim.angle, world.aim.power, world.aim.curl, { sweep: true });
-  // Two forecast paths: white = save the ice, gold = sweep it. The gap
-  // between the two rings is the price of the brush, drawn on the ice.
-  const drawPath = (path, colour, width, dash) => {
+  // Two forecast paths over worn ice: every segment is coloured and
+  // weighted by the ice under it — slick road runs thick and bright
+  // (cyan on SAVE, yellow on SWEEP), rough ice thin and orange, fresh
+  // ice neutral. The fork is readable on the sheet, not just priced
+  // in the panel. HC keeps the dash rhythms (long = save, dots = sweep).
+  const segStyle = (kind, slick) => {
+    if (slick > 0.3) {
+      return kind === 'save'
+        ? { colour: '#4fd8ff', width: HC ? 8 : 7 }
+        : { colour: '#ffe45c', width: HC ? 8.5 : 8 };
+    }
+    if (slick < -0.08) {
+      return kind === 'save'
+        ? { colour: '#ff8a4d', width: 3.2 }
+        : { colour: '#e07a2e', width: 4 };
+    }
+    return kind === 'save'
+      ? { colour: '#ffffff', width: HC ? 5.5 : 3.8 }
+      : { colour: HC ? '#ffd60a' : 'rgba(242,201,76,0.95)', width: HC ? 6 : 4.4 };
+  };
+  const drawForecast = (path, kind) => {
+    // Dark underlay first so segments read on pale ice.
     ctx.save();
-    ctx.setLineDash(dash);
-    ctx.lineWidth = width;
-    ctx.strokeStyle = colour;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.setLineDash(kind === 'save' ? (HC ? [20, 9] : [11, 9]) : (HC ? [2, 9] : [4, 10]));
+    ctx.strokeStyle = kind === 'save' ? 'rgba(0,0,0,0.75)' : 'rgba(120,80,10,0.8)';
+    ctx.lineWidth = HC ? 10 : 8;
     ctx.beginPath();
     path.forEach((pt, i) => {
-      const p = project(pt.x, pt.y);
-      if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+      const q = project(pt.x, pt.y);
+      if (i === 0) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y);
     });
     ctx.stroke();
     ctx.restore();
+    for (let i = 1; i < path.length; i += 1) {
+      const a = path[i - 1]; const b = path[i];
+      const st = segStyle(kind, ((a.slick || 0) + (b.slick || 0)) / 2);
+      const pa = project(a.x, a.y); const pb = project(b.x, b.y);
+      ctx.save();
+      ctx.lineCap = 'round';
+      if (HC) ctx.setLineDash(kind === 'save' ? [20, 9] : [2, 9]);
+      ctx.strokeStyle = st.colour;
+      ctx.lineWidth = st.width;
+      ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+      ctx.restore();
+    }
   };
-  // HC: SAVE = long dashes, SWEEP = dense dots — rhythm tells them
-  // apart without colour; ends are circle (save) vs diamond (sweep).
-  drawPath(fcSweep.path, 'rgba(120,80,10,0.8)', HC ? 10 : 8, HC ? [2, 9] : [4, 10]);
-  drawPath(fcSweep.path, HC ? '#ffd60a' : 'rgba(242,201,76,0.95)', HC ? 6 : 4.2, HC ? [2, 9] : [4, 10]);
-  drawPath(fc.path, 'rgba(0,0,0,0.75)', HC ? 10 : 7, HC ? [20, 9] : [11, 9]);
-  drawPath(fc.path, '#ffffff', HC ? 5.5 : 3.6, HC ? [20, 9] : [11, 9]);
+  drawForecast(fcSweep.path, 'sweep');
+  drawForecast(fc.path, 'save');
+  // On-ice segment labels: the longest slick and rough runs of the SAVE
+  // forecast, named where they happen. One each — no label soup.
+  const longestRun = (path, test) => {
+    let best = null; let run = null;
+    for (let i = 1; i < path.length; i += 1) {
+      const a = path[i - 1]; const b = path[i];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (test(((a.slick || 0) + (b.slick || 0)) / 2)) {
+        if (!run) run = { len: 0, pts: [a] };
+        run.len += len;
+        run.pts.push(b);
+        run.mid = run.pts[Math.floor(run.pts.length / 2)];
+      } else if (run) {
+        if (!best || run.len > best.len) best = run;
+        run = null;
+      }
+    }
+    if (run && (!best || run.len > best.len)) best = run;
+    return best;
+  };
+  const segLabels = [];
+  const slickRun = longestRun(fc.path, (v) => v > 0.3);
+  if (slickRun && slickRun.len > 3.5) {
+    segLabels.push({ pt: slickRun.mid, text: 'SLICK ROAD — RUNS LONG', colour: '#4fd8ff', side: 1 });
+  }
+  const roughRun = longestRun(fc.path, (v) => v < -0.08);
+  if (roughRun && roughRun.len > 1.2) {
+    segLabels.push({ pt: roughRun.mid, text: 'ROUGH ICE — GRABS + BENDS', colour: '#ff8a4d', side: -1 });
+  }
+  segLabels.forEach((label, i) => {
+    const q = project(label.pt.x, label.pt.y);
+    ctx.font = `800 19px ${FONT_UI}`;
+    const w = ctx.measureText(label.text).width + 32;
+    let lx = q.x + label.side * (w / 2 + 46);
+    lx = Math.max(w / 2 + 14, Math.min(VIEW.width - w / 2 - 14, lx));
+    let ly = Math.max(232, Math.min(500, q.y + (label.side < 0 ? 40 : 0)));
+    if (i > 0 && Math.abs(ly - segLabels[0].ly) < 52) ly = segLabels[0].ly + 52;
+    label.ly = ly;
+    ctx.strokeStyle = label.colour; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(q.x, q.y); ctx.stroke();
+    panel(ctx, lx - w / 2, ly - 20, w, 40, 'rgba(13,22,32,0.94)', label.colour);
+    text(ctx, label.text, lx, ly + 1, 19, label.colour);
+  });
   for (const [f, colour, sweep] of [[fc, '#ffffff', false], [fcSweep, HC ? '#ffd60a' : '#f2c94c', true]]) {
     const end = project(f.x, f.y);
     ctx.strokeStyle = colour;
@@ -2135,13 +2237,23 @@ function drawAim(ctx, world) {
     wearLabel === 'CHIPPED' || wearLabel === 'BATTERED' ? '#ffb3a3'
       : wearLabel === 'POLISHED' ? '#8fe3a8' : '#c8d4e2', 'right');
   text(ctx, `${def.kg.toFixed(1)} kg · ${world.wearNote(def.name)} · curl ${world.aim.curl > 0 ? '⟲' : '⟳'}`,
-    50, VIEW.height - 266, 20, '#c8d4e2', 'left', FONT_UI, 600);
+    50, VIEW.height - 270, 20, '#c8d4e2', 'left', FONT_UI, 600);
   const cond = world.iceCondition();
   text(ctx, `ICE: ${world.conditionLabel()} — ${cond.effect}`,
-    50, VIEW.height - 244, 19, '#9fd8f2', 'left', FONT_UI, 700);
+    50, VIEW.height - 248, 19, '#9fd8f2', 'left', FONT_UI, 700);
+  // The duel in the panel: who owns which lane, and what it costs.
+  const duel = world.duelState();
+  let duelDetailSize = 20;
+  ctx.font = `700 ${duelDetailSize}px ${FONT_UI}`;
+  while (ctx.measureText(duel.detail).width > 566 && duelDetailSize > 16) {
+    duelDetailSize -= 1;
+    ctx.font = `700 ${duelDetailSize}px ${FONT_UI}`;
+  }
+  text(ctx, duel.detail, 50, VIEW.height - 224, duelDetailSize,
+    duel.team === 1 ? '#ffb3a3' : '#8fe3a8', 'left', FONT_UI, 700);
   // The hammer, priced: what this throw does to the last stone.
   const hc = world.hammerContext(0);
-  text(ctx, `${hc.who} · ${hc.price}`, 50, VIEW.height - 216, 20,
+  text(ctx, `${hc.who} · ${hc.price}`, 50, VIEW.height - 198, 20,
     hc.mine ? '#8fe3a8' : '#ffb3a3', 'left', FONT_UI, 800);
   const fitLine = (str, y, colour) => {
     let size = 22;
@@ -2152,9 +2264,10 @@ function drawAim(ctx, world) {
     }
     text(ctx, str, 50, y, size, colour, 'left', FONT_UI, 700);
   };
-  fitLine(`SAVE ICE  ${outcome(fc)} — lane stays rough`, VIEW.height - 186, '#ffffff');
-  fitLine(`SWEEP  ${gain >= 0.1 ? `+${gain.toFixed(1)} m → ` : ''}${outcome(fcSweep)} — road for ${opp.team}`,
-    VIEW.height - 158, '#f2c94c');
+  fitLine(`SAVE ICE  ${outcome(fc)} — rough kept, no road for ${opp.team}`,
+    VIEW.height - 172, '#ffffff');
+  fitLine(`SWEEP  ${gain >= 0.1 ? `+${gain.toFixed(1)} m → ` : ''}${outcome(fcSweep)} — ~${Math.max(0, Math.round(fcSweep.y))} m road for ${opp.team}`,
+    VIEW.height - 146, '#f2c94c');
   // Stone order, priced by wear: swap the next two stones before throwing.
   // The forecast below is the swapped stone on the same aim, so the choice
   // is numbers, not vibes: battered now / polished for the hammer, or not.

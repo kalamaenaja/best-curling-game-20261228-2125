@@ -44,6 +44,23 @@ story ledger keeps the steals, road thefts, guards held, swaps, and
 biggest hits by name. Procedural sound throughout: brush, granite rumble,
 clack, crowd, end and cup-unlock cues, kept at conservative gains.
 
+Every end is also a named duel, derived live from who owns which lane:
+THE FIRST ROAD while nobody owns the ice, THE ROAD WAR when a skip rides
+the lane you polished ("LIND OWNS YOUR LANE — your end-2 road, 28 m of
+polish, ridden 1×"), THE BLOCKADE when a guard is planted on your road
+and the lane closes, THE COLD WAR when a keeper refuses your road
+outright, THE LAST ROAD when the final stones decide it. The duel is the
+top-bar headline every frame and is announced through the one banner
+queue when ownership changes. Rival acts arrive as callout chips in that
+same queue — the skip's face-mark, their line in character, and the
+priced consequence underneath: metres of your polish under their stone,
+the rough lane kept, the lane closed until you curl around or peel. And
+the aim forecast is drawn over the worn ice itself, segment by segment:
+thick cyan where the SAVE line rides a slick road, thin orange where
+rough ice grabs and bends it, the SWEEP line in yellow over polish —
+labelled on the sheet where each run happens, with the fork priced in
+metres gained and metres of road left behind for the opponent.
+
 Every end also has one named ice condition, rotating predictably per
 rink and announced on a banner and a chip: frost grabs and bends, heavy
 ice eats weight, a glossy wet patch before the house runs slick and

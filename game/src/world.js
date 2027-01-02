@@ -23,6 +23,8 @@ const SKIP_LINES = {
     steal: ['No hammer? No problem.', 'Stolen ends taste better.'],
     stolenFrom: ['You stole that? Noted.', 'Enjoy it. I collect debts.'],
     hammer: ['Blank. Hammer stays mine.', 'One point was too cheap.'],
+    refuses: ['Not your lane. Never was.'],
+    blocks: ['Your road ends at my guard.'],
   },
   keeper: {
     roadStolen: ['Even I take a free road.', 'Once. Do not expect it again.'],
@@ -31,6 +33,8 @@ const SKIP_LINES = {
     steal: ['Quietly taken. No hammer needed.', 'The rough lane pays out.'],
     stolenFrom: ['A steal. The guard held anyway.', 'Hm. The ice owes me one.'],
     hammer: ['Blank. The hammer stays home.', 'Patience keeps the last stone.'],
+    refuses: ['Rough ice. Honest ice.', 'I do not ride other people\'s roads.'],
+    blocks: ['The guard stands on your lane.'],
   },
   highway: {
     roadStolen: ['Roads are for riding!', 'Sweep it and I will drive it.'],
@@ -39,6 +43,8 @@ const SKIP_LINES = {
     steal: ['Stolen at full speed!', 'No hammer, all highway.'],
     stolenFrom: ['You stole my end?!', 'Fine. I build a bigger road.'],
     hammer: ['Blank keeps my hammer. Worth it.', 'One point? I keep the hammer.'],
+    refuses: ['Too slow. I build my own.'],
+    blocks: ['Parked. Right on your fast lane.'],
   },
 };
 
@@ -144,6 +150,9 @@ export class World {
     // Skip dialogue: one queue (the banner queue), a cooldown so lines
     // never chatter, and per-style event counts the sim can measure.
     this.lastDialogueAt = -99;
+    this.lastDuelKey = null; // named duel state, banner on change
+    this.duelAnnounced = new Set(); // duel keys announced this end
+    this.lastDuelBannerAt = -99;
     this.dialogueCount = 0;
     this.styleStats = {
       roadStolen: 0, guardHeld: 0, chipped: 0, steal: 0,
@@ -183,9 +192,9 @@ export class World {
   // ---- banners, ledger, cup, stone condition ------------------------------
 
   /** One banner queue: consequences never stack on screen. */
-  pushBanner(title, sub, team, dur = 3.2) {
+  pushBanner(title, sub, team, dur = 3.2, extra = null) {
     if (this.staging) return;
-    const b = { title, sub, team, dur };
+    const b = { title, sub, team, dur, ...(extra || {}) };
     if (!this.banner) this.banner = { ...b, until: this.time + dur };
     else if (this.bannerQueue.length < 3) this.bannerQueue.push(b);
   }
@@ -210,7 +219,7 @@ export class World {
    * style, so a thief, a keeper and a highway builder sound different
    * about the same event. Returns true when the line was queued.
    */
-  skipLine(event) {
+  skipLine(event, detail = '') {
     if (this.staging) return false;
     // Consequence banners outrank chatter: a line only speaks into a
     // clear queue, and at most once per 18 s of match time.
@@ -223,7 +232,9 @@ export class World {
     const line = pool[Math.floor(this.rand() * pool.length) % pool.length];
     this.lastDialogueAt = this.time;
     this.dialogueCount += 1;
-    this.pushBanner(`\u201c${line}\u201d`, `${opp.name} \u00b7 ${event.replace(/([A-Z])/g, ' $1').toLowerCase()}`, 1, 2.9);
+    this.pushBanner(`\u201c${line}\u201d`,
+      detail || `${opp.name} \u00b7 ${event.replace(/([A-Z])/g, ' $1').toLowerCase()}`,
+      1, 2.9, { kind: 'callout' });
     return true;
   }
 
@@ -280,7 +291,7 @@ export class World {
     for (let cy = 0; cy < ROWS; cy += 1) {
       for (let cx = 0; cx < COLS; cx += 1) {
         const i = cy * COLS + cx;
-        if (this.wear[i] <= 0.45 || this.touched[i] === 0) continue;
+        if (this.wear[i] <= 0.32 || this.touched[i] === 0) continue;
         const x = -SHEET.halfWidth + (cx + 0.5) * WEAR.cell;
         const lane = Math.round(x / 0.45) * 0.45;
         const key = `${this.touched[i] - 1}:${lane.toFixed(2)}`;
@@ -301,6 +312,129 @@ export class World {
     return this.roadMemory
       .filter((r) => r.team === team && Math.abs(r.lane - nearX) <= 0.55)
       .sort((a, b) => b.cells - a.cells)[0] || null;
+  }
+
+  /** Metres of polished lane (slick > 0.22) down a lane — the road's size. */
+  laneRoadMetres(lane) {
+    // Roads bend with the stone that laid them, so measure the polished
+    // band around the lane, not the straight centre line.
+    let metres = 0;
+    for (let y = 2; y <= SHEET.teeY; y += 0.5) {
+      let best = -1;
+      for (let dx = -0.45; dx <= 0.451; dx += 0.15) {
+        best = Math.max(best, this.slickAt(lane + dx, y));
+      }
+      if (best > 0.22) metres += 0.5;
+    }
+    return Math.round(metres);
+  }
+
+  /** A short in-character quote for a callout chip, by skip style. */
+  skipQuote(event) {
+    const lines = SKIP_LINES[this.opponent.style] || SKIP_LINES.highway;
+    const pool = lines[event] || lines.roadStolen;
+    return pool[Math.floor(this.rand() * pool.length) % pool.length];
+  }
+
+  /**
+   * The named duel of this end, derived live from road ownership, guards
+   * planted on lanes, thefts and the score state — never scripted. The
+   * top bar carries the title every frame; a change of duel is announced
+   * through the one banner queue (see step()).
+   */
+  duelState() {
+    // Cached on a cheap state signature: render, aim panel and step all
+    // ask every frame, and laneRoadMetres samples the wear grid.
+    const sig = [this.end, this.score.join('-'), this.hammer,
+      this.roadMemory.map((r) => `${r.team}:${r.lane}:${r.cells}`).join(','),
+      this.rivalry.roadsStolen.join('-'),
+      Math.round(this.roadsBuilt[0]), Math.round(this.roadsBuilt[1]),
+      this.stones.filter((st) => st.live && st.guard)
+        .map((st) => `${st.team}:${st.x.toFixed(2)}`).join(',')].join('|');
+    if (this._duelCache && this._duelCache.sig === sig) return this._duelCache.duel;
+    const duel = this.computeDuel();
+    this._duelCache = { sig, duel };
+    return duel;
+  }
+
+  computeDuel() {
+    const opp = this.opponent;
+    const strongest = (team) => this.roadMemory.filter((r) => r.team === team)
+      .sort((a, b) => b.cells - a.cells)[0] || null;
+    const yourRoad = strongest(0);
+    const theirRoad = strongest(1);
+    const guardOn = (team, road) => road && this.stones.some((st) => st.live
+      && st.guard && st.team === team && Math.abs(st.x - road.lane) < 0.55);
+    const finalEnd = this.end >= this.endsTotal;
+    if (finalEnd && (yourRoad || theirRoad)) {
+      const road = yourRoad || theirRoad;
+      return {
+        key: 'last-road', team: yourRoad ? 0 : 1,
+        title: 'THE LAST ROAD — LAST STONES DECIDE',
+        detail: `${this.laneRoadMetres(road.lane)} m of polish from end ${road.end} · score ${this.score[0]}–${this.score[1]} · sweep it or save it`,
+      };
+    }
+    if (guardOn(1, yourRoad)) {
+      return {
+        key: `blockade:${yourRoad.lane}`, team: 1,
+        title: `THE BLOCKADE — ${opp.team} GUARDS YOUR LANE`,
+        detail: `lane closed · guard planted on your end-${yourRoad.end} road · curl around it or peel it`,
+      };
+    }
+    if (guardOn(0, theirRoad)) {
+      return {
+        key: `blockade-you:${theirRoad.lane}`, team: 0,
+        title: `THE BLOCKADE — YOU GUARD ${opp.team}'S LANE`,
+        detail: `lane closed · your guard sits on their end-${theirRoad.end} road`,
+      };
+    }
+    if (yourRoad && this.rivalry.roadsStolen[1] > 0) {
+      return {
+        key: `road-war:${yourRoad.lane}`, team: 1,
+        title: `THE ROAD WAR — ${opp.team} OWNS YOUR LANE`,
+        detail: `your end-${yourRoad.end} road · ${this.laneRoadMetres(yourRoad.lane)} m of polish · ridden ${this.rivalry.roadsStolen[1]}× by ${opp.team}`,
+      };
+    }
+    if (theirRoad && this.rivalry.roadsStolen[0] > 0) {
+      return {
+        key: `road-war-you:${theirRoad.lane}`, team: 0,
+        title: `THE ROAD WAR — YOU OWN ${opp.team}'S LANE`,
+        detail: `their end-${theirRoad.end} road · ${this.laneRoadMetres(theirRoad.lane)} m of polish · ridden ${this.rivalry.roadsStolen[0]}× by you`,
+      };
+    }
+    if (yourRoad && opp.style === 'keeper') {
+      return {
+        key: `cold-war:${yourRoad.lane}`, team: 1,
+        title: `THE COLD WAR — ${opp.team} REFUSES YOUR ROAD`,
+        detail: `your end-${yourRoad.end} road sits unused · ${opp.name} takes the rough lane instead`,
+      };
+    }
+    if (yourRoad) {
+      return {
+        key: `bait:${yourRoad.lane}`, team: 0,
+        title: `THE ROAD WAR — ${opp.team} CIRCLES YOUR LANE`,
+        detail: `you built ${this.laneRoadMetres(yourRoad.lane)} m of polish in end ${yourRoad.end} · ${opp.name} will ride it`,
+      };
+    }
+    if (theirRoad) {
+      return {
+        key: `highway:${theirRoad.lane}`, team: 1,
+        title: `THE HIGHWAY — ${opp.team} BUILT A ROAD`,
+        detail: `${this.laneRoadMetres(theirRoad.lane)} m of polish from end ${theirRoad.end} · ride it or guard it`,
+      };
+    }
+    if (this.end >= 3) {
+      return {
+        key: 'rough', team: 2,
+        title: 'THE ROUGH — UNTOUCHED ICE GRABS',
+        detail: `end ${this.end} and no road built · rough lanes run short and bend hard`,
+      };
+    }
+    return {
+      key: 'first-road', team: 2,
+      title: 'THE FIRST ROAD — NOBODY OWNS THE ICE',
+      detail: 'the first sweep writes the lane everyone rides after',
+    };
   }
 
   // ---- wear -------------------------------------------------------------
@@ -416,6 +550,7 @@ export class World {
     this.stones = [];
     this.thrown = [0, 0];
     this.endEvents = [];
+    if (this.duelAnnounced) this.duelAnnounced.clear();
     this.moving = null;
     this.phaseTime = 0;
     // Team without hammer throws first.
@@ -657,7 +792,7 @@ export class World {
     const opp = this.opponent;
     const dist = Math.hypot(s.x, s.y - SHEET.teeY);
     const inHouse = s.live && dist <= SHEET.houseR + SHEET.stoneR;
-    let title = null; let sub = '';
+    let title = null; let sub = ''; let quote = null;
     if (s.hit.length > 0) {
       this.takeouts[s.team] += s.hit.length;
       if (s.team === 0 && !this.staging) {
@@ -685,7 +820,11 @@ export class World {
         this.roadsRidden[s.team] += 1;
         this.rivalry.roadsStolen[s.team] += 1;
         if (s.team === 0 && !this.staging) ensureRecords(this.cup).roadsStolen += 1;
-        if (s.team === 1) { this.styleStats.roadStolen += 1; this.skipLine('roadStolen'); }
+        if (s.team === 1) {
+          this.styleStats.roadStolen += 1;
+          quote = this.skipQuote('roadStolen');
+          this.lastDialogueAt = this.time;
+        }
         const built = this.rememberedRoad(owner, s.x);
         title = s.team === 0
           ? `${s.def.name} RODE ${opp.team}'S ROAD`
@@ -710,16 +849,25 @@ export class World {
       sub = s.team === 0 ? 'shot stone, buried in the middle' : `${opp.name} sits shot stone`;
       this.addLedger(title, sub, s.team);
     } else if (s.guard) {
-      title = `${s.def.name} GUARDS THE HOUSE`;
-      sub = thrownTotal <= MATCH.freeGuardStones
-        ? 'free guard — it cannot be removed yet'
-        : 'the draw lane is closed';
+      const road = s.team === 1 ? this.rememberedRoad(0, s.x) : this.rememberedRoad(1, s.x);
+      if (road && Math.abs(road.lane - s.x) < 0.55 && this.laneSlick(road.lane) > 0.3) {
+        title = s.team === 1 ? `${opp.name} GUARDS YOUR ROAD` : `YOU GUARD ${opp.team}'S ROAD`;
+        sub = `lane closed — ${s.def.name} planted on the end-${road.end} road · curl around or peel`;
+        if (s.team === 1) { quote = this.skipQuote('blocks'); this.lastDialogueAt = this.time; }
+        this.addLedger(title, sub, s.team);
+      } else {
+        title = `${s.def.name} GUARDS THE HOUSE`;
+        sub = thrownTotal <= MATCH.freeGuardStones
+          ? 'free guard — it cannot be removed yet'
+          : 'the draw lane is closed';
+      }
     } else if (!s.live && s.aiKind !== 'blank') {
       title = `${s.def.name} IS GONE`;
       sub = s.y < SHEET.hogY ? 'short of the hog line' : 'through the house and out the back';
     }
     if (title) {
-      this.pushBanner(title, sub, s.team, 3.2);
+      this.pushBanner(title, sub, s.team, 3.2,
+        quote ? { kind: 'callout', quote } : null);
       // Rank the shot for SHOT OF THE END: removals and buttons beat
       // guards, road thefts beat plain draws, wear context breaks ties.
       const rank = s.hit.length * 3 + (inHouse && dist < 0.45 ? 4 : 0)
@@ -1153,27 +1301,44 @@ export class World {
       this.addLedger(`${opp.name} SWAPPED STONES`,
         `${sw.now} thrown, ${sw.saved} saved — wear decides the order`, 1);
     }
-    if (plan.memory && plan.memory.action === 'rides') {
-      this.pushBanner(`${opp.name} RIDES YOUR ROAD`,
-        `built in end ${plan.memory.builtEnd} — ${def.name} runs long and barely bends`, 1, 3.0);
-    } else if (plan.memory && plan.memory.action === 'refuses') {
-      this.pushBanner(`${opp.name} REFUSES YOUR ROAD`,
-        `built in end ${plan.memory.builtEnd} — ${def.name} takes the rough ice instead`, 1, 3.0);
-    } else if (plan.memory && plan.memory.action === 'revenge') {
-      this.pushBanner(`REVENGE DOWN YOUR ROAD`,
-        `${opp.name} sends ${def.name} down the lane you built in end ${plan.memory.builtEnd}`, 1, 3.0);
-      this.addLedger(`${opp.name} TOOK REVENGE`,
-        `takeout down your end-${plan.memory.builtEnd} road`, 1);
-    } else if (plan.memory && plan.memory.action === 'owes') {
-      this.pushBanner(`${opp.team} OWES YOU A ROAD`,
-        `${opp.name} collects — ${def.name} comes down your end-${plan.memory.builtEnd} lane`, 1, 3.0);
-      this.addLedger(`${opp.team} OWED YOU A ROAD`,
-        `collected with ${def.name} in end ${this.end}`, 1);
-    } else if (plan.memory && plan.memory.action === 'blocks') {
-      this.pushBanner(`${opp.name} GUARDS YOUR ROAD`,
-        `${def.name} planted on the lane you built in end ${plan.memory.builtEnd}`, 1, 3.0);
-      this.addLedger(`${opp.name} BLOCKED YOUR ROAD`,
-        `guard planted on your end-${plan.memory.builtEnd} lane`, 1);
+    if (plan.memory) {
+      // Rival callout chip: named act + quote + priced consequence,
+      // through the one banner queue.
+      const m = plan.memory;
+      const roadM = this.laneRoadMetres(m.lane);
+      const acts = {
+        rides: [`${opp.name} RIDES YOUR ROAD`,
+          `${def.name} on ${roadM} m of your end-${m.builtEnd} polish — farther, straighter, lane stays open`,
+          'roadStolen'],
+        refuses: [`${opp.name} REFUSES YOUR ROAD`,
+          `rough lane kept — your ${roadM} m end-${m.builtEnd} road sits unused`,
+          'refuses'],
+        revenge: ['REVENGE DOWN YOUR ROAD',
+          `${def.name} comes down your ${roadM} m end-${m.builtEnd} lane at ${plan.targetName || 'your stone'}`,
+          'roadStolen'],
+        owes: [`${opp.team} OWES YOU A ROAD`,
+          `${opp.name} collects — ${def.name} down your ${roadM} m end-${m.builtEnd} lane`,
+          'roadStolen'],
+        blocks: [`${opp.name} GUARDS YOUR ROAD`,
+          `lane closed — ${def.name} planted on your end-${m.builtEnd} road · curl around or peel`,
+          'blocks'],
+      };
+      const act = acts[m.action];
+      if (act) {
+        this.pushBanner(act[0], act[1], 1, 3.2,
+          { kind: 'callout', quote: this.skipQuote(act[2]) });
+        this.lastDialogueAt = this.time;
+        if (m.action === 'revenge') {
+          this.addLedger(`${opp.name} TOOK REVENGE`,
+            `takeout down your end-${m.builtEnd} road`, 1);
+        } else if (m.action === 'owes') {
+          this.addLedger(`${opp.team} OWED YOU A ROAD`,
+            `collected with ${def.name} in end ${this.end}`, 1);
+        } else if (m.action === 'blocks') {
+          this.addLedger(`${opp.name} BLOCKED YOUR ROAD`,
+            `guard planted on your end-${m.builtEnd} lane`, 1);
+        }
+      }
     }
     // The opponent sweeps by style, visibly: highway sends two sweepers the
     // whole way (builds the road), thief sweeps low only while riding polish,
@@ -1224,7 +1389,7 @@ export class World {
         this.brush = { x: s.x, y: s.y + 0.85, active: true, team: s.team, style: 'player', count: 2 };
       } else if (opts.sweep) this.brush.active = false;
       this.stepStone(s, STEP_FORECAST);
-      if (i % 6 === 0) path.push({ x: s.x, y: s.y });
+      if (i % 6 === 0) path.push({ x: s.x, y: s.y, slick: this.slickAt(s.x, s.y) });
       // crude collision stop: forecast ends at first contact
       for (const o of this.stones) {
         if (o.live && Math.hypot(o.x - s.x, o.y - s.y) < SHEET.stoneR * 2) {
@@ -1235,7 +1400,7 @@ export class World {
     }
     this.brush = brushWas;
     this.forecasting = false;
-    path.push({ x: s.x, y: s.y });
+    path.push({ x: s.x, y: s.y, slick: this.slickAt(s.x, s.y) });
     return {
       x: s.x, y: s.y, path, rodeRoad: s.rodeRoad,
       hitName: s.hitName, hitTeam: s.hitTeam,
@@ -1253,6 +1418,23 @@ export class World {
     if (this.banner && this.time > this.banner.until) {
       const next = this.bannerQueue.shift();
       this.banner = next ? { ...next, until: this.time + next.dur } : null;
+    }
+    // Named duel per end: when road ownership changes hands (a road is
+    // built, stolen, guarded or refused), the new duel is announced
+    // through the same banner queue — consequences never stack.
+    if (this.phase !== PHASE_OVER) {
+      const duel = this.duelState();
+      if (duel.key !== this.lastDuelKey) {
+        this.lastDuelKey = duel.key;
+        // Announce each duel once per end, never in a flicker: guards
+        // come and go mid-end, the top bar already tracks it live.
+        if (!this.duelAnnounced.has(duel.key)
+          && this.time - this.lastDuelBannerAt > 25) {
+          this.duelAnnounced.add(duel.key);
+          this.lastDuelBannerAt = this.time;
+          this.pushBanner(duel.title, duel.detail, duel.team, 3.4);
+        }
+      }
     }
     if (this.crowd.excite > 0 && this.time > this.crowd.until) {
       this.crowd.excite = Math.max(0, this.crowd.excite - dt * 0.8);
