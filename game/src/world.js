@@ -143,7 +143,26 @@ export class World {
     for (const def of STONES) this.stoneWear[def.name] = { chip: 0, scratch: 0, polish: 0, hits: 0 };
     // Roads each team has built, remembered across ends: lane -> built end.
     this.roadMemory = []; // {team, lane, end, cells}
-    this.rivalry = { roadsStolen: [0, 0], guardsHeld: [0, 0], steals: [0, 0], biggestHit: null };
+    this.rivalry = {
+      roadsStolen: [0, 0], guardsHeld: [0, 0], steals: [0, 0],
+      refused: [0, 0], blocked: [0, 0], biggestHit: null,
+    };
+    // Miss-audit: every settled stone is priced against the forecast that
+    // was on the table at release (the player's SAVE line, the skip's
+    // solved throw). Real sim numbers only — see makeAudit.
+    this.audits = []; // every audit this match, oldest first
+    this.endAudits = []; // this end only
+    this.lastAudit = null;
+    // Named road acts (stolen / refused / blocked) with who and where,
+    // per end and per match, for the end/match ledger.
+    this.endRoadActs = [];
+    this.matchRoadActs = [];
+    this.endLedger = []; // one named entry per scored end
+    this.endStart = null; // counters snapshot at startEnd, for deltas
+    this.endBiggestHit = null;
+    // Cup table at match start, so the match ledger can show movement.
+    this.cupStart = {};
+    this.standings().forEach((e, i) => { this.cupStart[e.team] = { pts: e.pts, pos: i + 1 }; });
     this.lastEndSummary = null;
     this.endEvents = []; // named shots this end, for SHOT OF THE END
     this.unlockAnim = null; // {from, to, t0} champion-path animation
@@ -197,6 +216,21 @@ export class World {
     const b = { title, sub, team, dur, ...(extra || {}) };
     if (!this.banner) this.banner = { ...b, until: this.time + dur };
     else if (this.bannerQueue.length < 3) this.bannerQueue.push(b);
+    else if (b.audit) {
+      // The audit of the stone that just settled outranks older queued
+      // chatter: drop the oldest non-audit banner to make room.
+      const i = this.bannerQueue.findIndex((q) => !q.audit);
+      this.bannerQueue.splice(i >= 0 ? i : 0, 1);
+      this.bannerQueue.push(b);
+    }
+  }
+
+  /** A named road act for the ledger: stolen, refused, or blocked. */
+  recordRoadAct(act) {
+    const entry = { end: this.end, ...act };
+    this.endRoadActs.push(entry);
+    this.matchRoadActs.push(entry);
+    if (this.matchRoadActs.length > 48) this.matchRoadActs.shift();
   }
 
   addLedger(title, detail, team) {
@@ -550,6 +584,15 @@ export class World {
     this.stones = [];
     this.thrown = [0, 0];
     this.endEvents = [];
+    this.endAudits = [];
+    this.endRoadActs = [];
+    this.endBiggestHit = null;
+    this.endStart = {
+      roadsBuilt: [...this.roadsBuilt],
+      roadsStolen: [...this.rivalry.roadsStolen],
+      refused: [...this.rivalry.refused],
+      blocked: [...this.rivalry.blocked],
+    };
     if (this.duelAnnounced) this.duelAnnounced.clear();
     this.moving = null;
     this.phaseTime = 0;
@@ -593,13 +636,20 @@ export class World {
   throwStone(team, angle, power, curlDir) {
     const def = this.stoneFor(team, this.thrown[team]);
     const speed = 2.9 + power * 4.05; // m/s at release
+    // The forecast on the table at release — the player's SAVE line, or
+    // (overwritten in aiThrow) the skip's solved throw before execution
+    // error. The miss-audit prices the settled stone against this.
+    const fc = this.forecast(angle, power, curlDir, { def, team });
     const stone = {
       def, team, x: 0, y: 0.6,
       vx: Math.sin(angle) * speed,
       vy: Math.cos(angle) * speed,
       spin: curlDir * def.curl,
       live: true, moving: true, guard: false,
-      thrownAt: this.time, rodeRoad: 0, sweptBy: 0, rodeOwner: -1,
+      thrownAt: this.time, rodeRoad: 0, rodeOther: 0, rodeRough: 0,
+      sweptBy: 0, rodeOwner: -1,
+      forecast: { x: fc.x, y: fc.y, hitName: fc.hitName, hitTeam: fc.hitTeam },
+      intended: null, // {x, y, kind} — what the thrower was aiming at
       hit: [], // names this stone knocked
       path: [{ x: 0, y: 0.6 }], end: this.end, // for the road ghost
     };
@@ -616,7 +666,9 @@ export class World {
   /** Player releases: aim angle (rad), power 0..1, curl -1/+1. */
   playerThrow() {
     if (this.phase !== PHASE_AIM) return;
-    this.throwStone(0, this.aim.angle, this.aim.power, this.aim.curl);
+    const stone = this.throwStone(0, this.aim.angle, this.aim.power, this.aim.curl);
+    stone.intended = { x: stone.forecast.x, y: stone.forecast.y, kind: 'aim' };
+    return stone;
   }
 
   // ---- physics -----------------------------------------------------------
@@ -625,6 +677,7 @@ export class World {
     const speed = Math.hypot(s.vx, s.vy);
     if (speed <= PHYSICS.stopSpeed) { s.vx = 0; s.vy = 0; s.moving = false; return; }
     const slick = this.slickAt(s.x, s.y);
+    if (slick < -0.08) s.rodeRough = (s.rodeRough || 0) + speed * dt;
     if (slick > 0.45) {
       s.rodeRoad += speed * dt;
       const ci = cellIndex(s.x, s.y);
@@ -744,6 +797,12 @@ export class World {
               speed: Math.abs(along), team: hitter.team, end: this.end,
             };
           }
+          if (!this.endBiggestHit || Math.abs(along) > this.endBiggestHit.speed) {
+            this.endBiggestHit = {
+              hitter: hitter.def.name, victim: victim.def.name,
+              speed: Math.abs(along), team: hitter.team, end: this.end,
+            };
+          }
         }
         if (Math.abs(along) > 0.35 && hitter.team !== victim.team) {
           if (!hitter.hit.includes(victim.def.name)) hitter.hit.push(victim.def.name);
@@ -788,6 +847,69 @@ export class World {
     if (this.phase === PHASE_AI) this.planAi();
   }
 
+  /**
+   * Miss-audit for a settled stone: the forecast priced at release
+   * against where the granite actually stopped, how much road (or
+   * rough ice, or brush) explains the difference, and who profited.
+   * Every number is read off the sim — nothing is invented for copy.
+   */
+  makeAudit(s) {
+    const opp = this.opponent;
+    const fc = s.forecast || { x: s.x, y: s.y };
+    const forecastDist = Math.hypot(fc.x, fc.y - SHEET.teeY);
+    const actualDist = Math.hypot(s.x, s.y - SHEET.teeY);
+    const deltaY = s.y - fc.y; // + long, − short, against the forecast
+    const owner = s.rodeOwner;
+    const built = owner >= 0 ? this.rememberedRoad(owner, s.x) : null;
+    // Who profited, from the house as it stands after the settle.
+    const inHouse = this.stones
+      .filter((st) => st.live && Math.hypot(st.x, st.y - SHEET.teeY) <= SHEET.houseR + SHEET.stoneR)
+      .sort((a, b) => Math.hypot(a.x, a.y - SHEET.teeY) - Math.hypot(b.x, b.y - SHEET.teeY));
+    const shot = inHouse[0] || null;
+    let profitTeam; let profitWhy;
+    if (shot && shot === s) { profitTeam = s.team; profitWhy = 'shot stone'; }
+    else if (s.hit.length > 0) { profitTeam = s.team; profitWhy = `removed ${s.hit.join(' + ')}`; }
+    else if (s.guard) { profitTeam = s.team; profitWhy = 'guard up, lane closed'; }
+    else if (s.aiKind === 'blank') { profitTeam = 1; profitWhy = 'hammer kept'; }
+    else if (shot) { profitTeam = shot.team; profitWhy = `${shot.def.name} still shot`; }
+    else if (!s.live) { profitTeam = 1 - s.team; profitWhy = 'stone gone, house open'; }
+    else { profitTeam = s.team; profitWhy = 'in the house'; }
+    const profitLabel = profitTeam === 0 ? 'YOU' : opp.team;
+    // What explains forecast → actual, in the ice's own terms.
+    let cause;
+    if ((s.rodeOther || 0) >= 3 && owner >= 0 && owner !== s.team) {
+      const whose = owner === 0 ? 'your' : `${opp.team}'s`;
+      cause = built
+        ? `${Math.round(s.rodeOther)} m of ${whose} end-${built.end} road`
+        : `${Math.round(s.rodeOther)} m of ${whose} road`;
+    } else if (s.rodeRoad >= 6) {
+      cause = `${Math.round(s.rodeRoad)} m on the polished lane`;
+    } else if (s.sweptBy >= 0.8) {
+      cause = `swept ${s.sweptBy.toFixed(1)} s, road left behind`;
+    } else if ((s.rodeRough || 0) >= 4) {
+      cause = `rough ice grabbed ${Math.round(s.rodeRough)} m`;
+    } else if (fc.hitName && !s.hit.length) {
+      cause = `forecast hit ${fc.hitName}, slid past`;
+    } else {
+      cause = 'clean ice, honest weight';
+    }
+    const line = `AUDIT ${s.def.name}: forecast ${forecastDist.toFixed(1)} m, actual ${actualDist.toFixed(1)} m`
+      + ` — ${Math.abs(deltaY).toFixed(1)} m ${deltaY >= 0 ? 'long' : 'short'} · ${cause} · ${profitLabel} profits`;
+    const audit = {
+      end: this.end, name: s.def.name, team: s.team,
+      forecastDist, actualDist, deltaY,
+      forecast: { x: fc.x, y: fc.y }, actual: { x: s.x, y: s.y },
+      rodeRoad: s.rodeRoad, rodeOther: s.rodeOther || 0,
+      rodeRough: s.rodeRough || 0, sweptBy: s.sweptBy,
+      owner, builtEnd: built ? built.end : null,
+      profitTeam, profitLabel, profitWhy, cause, line,
+    };
+    this.audits.push(audit);
+    this.endAudits.push(audit);
+    this.lastAudit = audit;
+    return audit;
+  }
+
   reportShot(s, thrownTotal) {
     const opp = this.opponent;
     const dist = Math.hypot(s.x, s.y - SHEET.teeY);
@@ -826,6 +948,10 @@ export class World {
           this.lastDialogueAt = this.time;
         }
         const built = this.rememberedRoad(owner, s.x);
+        this.recordRoadAct({
+          kind: 'stolen', team: s.team, name: s.def.name, owner,
+          builtEnd: built ? built.end : null, metres: Math.round(s.rodeOther || s.rodeRoad),
+        });
         title = s.team === 0
           ? `${s.def.name} RODE ${opp.team}'S ROAD`
           : `${opp.name} RODE YOUR ROAD`;
@@ -851,6 +977,11 @@ export class World {
     } else if (s.guard) {
       const road = s.team === 1 ? this.rememberedRoad(0, s.x) : this.rememberedRoad(1, s.x);
       if (road && Math.abs(road.lane - s.x) < 0.55 && this.laneSlick(road.lane) > 0.3) {
+        this.rivalry.blocked[s.team] += 1;
+        this.recordRoadAct({
+          kind: 'blocked', team: s.team, name: s.def.name,
+          owner: 1 - s.team, builtEnd: road.end, metres: this.laneRoadMetres(road.lane),
+        });
         title = s.team === 1 ? `${opp.name} GUARDS YOUR ROAD` : `YOU GUARD ${opp.team}'S ROAD`;
         sub = `lane closed — ${s.def.name} planted on the end-${road.end} road · curl around or peel`;
         if (s.team === 1) { quote = this.skipQuote('blocks'); this.lastDialogueAt = this.time; }
@@ -865,9 +996,19 @@ export class World {
       title = `${s.def.name} IS GONE`;
       sub = s.y < SHEET.hogY ? 'short of the hog line' : 'through the house and out the back';
     }
+    // Every settled stone gets its audit line, merged into the shot
+    // banner when there is one, standing alone when there is not —
+    // always through the one banner queue.
+    const audit = this.makeAudit(s);
+    if (!title) {
+      title = s.guard
+        ? `${s.def.name} SETTLES AS GUARD`
+        : `${s.def.name} SETTLES ${audit.actualDist.toFixed(1)} M FROM BUTTON`;
+      sub = `${audit.profitLabel} profits — ${audit.profitWhy}`;
+    }
     if (title) {
-      this.pushBanner(title, sub, s.team, 3.2,
-        quote ? { kind: 'callout', quote } : null);
+      this.pushBanner(title, sub, s.team, 3.6,
+        { ...(quote ? { kind: 'callout', quote } : {}), audit: audit.line });
       // Rank the shot for SHOT OF THE END: removals and buttons beat
       // guards, road thefts beat plain draws, wear context breaks ties.
       const rank = s.hit.length * 3 + (inHouse && dist < 0.45 ? 4 : 0)
@@ -890,6 +1031,11 @@ export class World {
 
   scoreEnd() {
     const hammerBefore = this.hammer;
+    // The duel this end was actually fought under, and the cup table
+    // before this end moves it — both for the named end ledger.
+    const duel = this.duelState();
+    const cupPosBefore = {};
+    this.standings().forEach((e, i) => { cupPosBefore[e.team] = i + 1; });
     const inHouse = this.stones
       .filter((s) => s.live && Math.hypot(s.x, s.y - SHEET.teeY) <= SHEET.houseR + SHEET.stoneR)
       .map((s) => ({ s, d: Math.hypot(s.x, s.y - SHEET.teeY) }))
@@ -980,13 +1126,45 @@ export class World {
       ? `${inHouse[0].s.def.name} was shot stone · score ${this.score[0]}–${this.score[1]}`
       : `nobody in the house · score ${this.score[0]}–${this.score[1]}`;
     const highlight = [...this.endEvents].sort((a, b) => b.rank - a.rank)[0] || null;
+    // Cup movement this end, for every entry on the table.
+    const cupMove = {};
+    this.standings().forEach((e, i) => {
+      cupMove[e.team] = {
+        from: cupPosBefore[e.team] || i + 1, to: i + 1,
+        move: (cupPosBefore[e.team] || i + 1) - (i + 1), delta: e.delta,
+      };
+    });
+    // Roads this end: metres built, thefts, refusals and blockades by
+    // name — the genre currency of the end, not a generic grade.
+    const start = this.endStart || {
+      roadsBuilt: [0, 0], roadsStolen: [0, 0], refused: [0, 0], blocked: [0, 0],
+    };
+    const roads = {
+      built: [0, 1].map((t) => Math.max(0, Math.round(this.roadsBuilt[t] - start.roadsBuilt[t]))),
+      stolen: [0, 1].map((t) => this.rivalry.roadsStolen[t] - start.roadsStolen[t]),
+      refused: [0, 1].map((t) => this.rivalry.refused[t] - start.refused[t]),
+      blocked: [0, 1].map((t) => this.rivalry.blocked[t] - start.blocked[t]),
+      acts: [...this.endRoadActs],
+    };
+    const biggestMiss = [...this.endAudits]
+      .sort((a, b) => Math.abs(b.deltaY) - Math.abs(a.deltaY))[0] || null;
     this.lastEndSummary = {
       title, sub, points, team: scorer === 0 ? 0 : 1, highlight,
+      duel, roads, cupMove, biggestHit: this.endBiggestHit, biggestMiss,
       house: this.stones.filter((s) => s.live
         && Math.hypot(s.x, s.y - SHEET.teeY) <= SHEET.houseR + 0.6)
         .map((s) => ({ team: s.team, name: s.def.name, x: s.x, y: s.y })),
       shotName: inHouse.length ? inHouse[0].s.def.name : null,
     };
+    this.endLedger.push({
+      end: this.end, duelTitle: duel.title,
+      duelShort: duel.title.split(' — ')[0],
+      points: [...points], score: [...this.score],
+      shotName: this.lastEndSummary.shotName,
+      highlight: highlight ? highlight.title : null,
+      roads, biggestHit: this.endBiggestHit, biggestMiss,
+      cupMoveYou: cupMove.YOU, cupMoveOpp: cupMove[opp.team],
+    });
     this.addLedger(title, sub, scorer === 0 ? 0 : 1);
     if (!this.staging) this.sfx.push({ type: 'end', strength: scorer === 0 ? 1 : 0.4 });
     this.phase = PHASE_END;
@@ -1288,6 +1466,13 @@ export class World {
     const power = Math.max(0.3, Math.min(1, solved.power + tri() * powerErr));
     const stone = this.throwStone(1, angle, power, curlDir);
     stone.aiKind = plan.kind;
+    stone.intended = { x: plan.targetX, y: plan.targetY, kind: plan.kind };
+    // Audit baseline for a skip is the solved throw — what the forecast
+    // promised before execution error, brush and roads had their say.
+    const solvedFc = this.forecast(solved.angle, solved.power, curlDir, { def, team: 1 });
+    stone.forecast = {
+      x: solvedFc.x, y: solvedFc.y, hitName: solvedFc.hitName, hitTeam: solvedFc.hitTeam,
+    };
     if (plan.kind === 'blank') {
       this.pushBanner(`${opp.name} BLANKS — KEEPS HAMMER`,
         'one point was too cheap: the last stone stays theirs next end', 1, 3.2);
@@ -1323,6 +1508,13 @@ export class World {
           `lane closed — ${def.name} planted on your end-${m.builtEnd} road · curl around or peel`,
           'blocks'],
       };
+      if (m.action === 'refuses') {
+        this.rivalry.refused[1] += 1;
+        this.recordRoadAct({
+          kind: 'refused', team: 1, name: opp.name, owner: 0,
+          builtEnd: m.builtEnd, metres: roadM,
+        });
+      }
       const act = acts[m.action];
       if (act) {
         this.pushBanner(act[0], act[1], 1, 3.2,
@@ -1376,7 +1568,7 @@ export class World {
     const def = opts.def || this.currentStone();
     const speed = 2.9 + power * 4.05;
     const s = {
-      def, team: this.turn, x: 0, y: 0.6,
+      def, team: opts.team !== undefined ? opts.team : this.turn, x: 0, y: 0.6,
       vx: Math.sin(angle) * speed, vy: Math.cos(angle) * speed,
       spin: curlDir * def.curl, live: true, moving: true, rodeRoad: 0, sweptBy: 0, rodeOwner: -1, hit: [],
     };
@@ -1390,9 +1582,10 @@ export class World {
       } else if (opts.sweep) this.brush.active = false;
       this.stepStone(s, STEP_FORECAST);
       if (i % 6 === 0) path.push({ x: s.x, y: s.y, slick: this.slickAt(s.x, s.y) });
-      // crude collision stop: forecast ends at first contact
+      // crude collision stop: forecast ends at first contact (never at
+      // the hack — the just-released stone sits on the forecast's start)
       for (const o of this.stones) {
-        if (o.live && Math.hypot(o.x - s.x, o.y - s.y) < SHEET.stoneR * 2) {
+        if (s.y > 2.5 && o.live && Math.hypot(o.x - s.x, o.y - s.y) < SHEET.stoneR * 2) {
           s.moving = false; s.hitName = o.def.name; s.hitTeam = o.team;
           break;
         }

@@ -165,7 +165,7 @@ function frame(now) {
   if (input.takePressed('v')) world.showRecords = !world.showRecords;
   if (input.pressed.has('pointer')) {
     const recordsRect = screen === SCREEN_OVER || world.phase === PHASE_OVER
-      ? { ...RECORDS_BUTTON, y: 116 } : RECORDS_BUTTON;
+      ? { ...RECORDS_BUTTON, y: 108 } : RECORDS_BUTTON;
     if (world.showRecords) {
       world.showRecords = false;
       input.cancelHold();

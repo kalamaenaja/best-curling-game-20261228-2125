@@ -44,6 +44,38 @@ story ledger keeps the steals, road thefts, guards held, swaps, and
 biggest hits by name. Procedural sound throughout: brush, granite rumble,
 clack, crowd, end and cup-unlock cues, kept at conservative gains.
 
+Every settled stone is audited against the forecast that priced it.
+The banner that reports the shot carries the audit line underneath —
+forecast metres from the button against actual, how far long or short
+of the forecast the granite stopped, how many metres of whose road
+(built in which end) or rough ice or brush explain the difference,
+and who profited: "AUDIT CASPAR: forecast 0.6 m, actual 1.8 m — 1.2 m
+long · 14 m of your end-2 road · LIND profits". Your baseline is the
+SAVE line you were shown; a skip's is their solved throw before
+execution error, so a miss reads as a miss, not as fate. The last
+audit stays in the cup panel while the next skip thinks, and the
+biggest miss of the end is named in the end ledger.
+
+That ledger is the end screen: the duel the end was fought under,
+the shot of the end with the final house, roads built, stolen,
+refused and blocked by name with their metres, the biggest hit in
+m/s, all twelve stones' condition in a granite table, and the cup
+table with every entry's movement that end. The match screen closes
+the same way — the six ends as a strip of named duels with their
+points, cup movement across the match, roads stolen/refused/blocked
+in total, and how the granite came through. No generic grade: the
+currency is roads, names and metres.
+
+The rinks are denser places to play in, too: tight crowd rows with
+flags and scarves under a named cloth banner on each terrace (the
+NOODLE STAND END against the LIND END), pennants over both stands,
+framed clubhouse windows with curtains, and each rink's props —
+stalls, boats, silos, chimneys, lantern strings, lobster pots, a
+hymn board with the end number up — standing taller than the crowd
+instead of hiding behind it. Slick roads are deep glossy cyan and
+untouched rough ice is dark matte slate with frost scratches, so
+the two ices read apart at a glance, before any label speaks.
+
 Every end is also a named duel, derived live from who owns which lane:
 THE FIRST ROAD while nobody owns the ice, THE ROAD WAR when a skip rides
 the lane you polished ("LIND OWNS YOUR LANE — your end-2 road, 28 m of

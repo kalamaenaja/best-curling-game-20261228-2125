@@ -50,6 +50,16 @@ function buildRoad(world, team, laneX) {
   world.stoneWear = wearBefore; // setup throws do not mark the stones
   world.banner = null;
   world.bannerQueue = [];
+  // Setup throws are not story: their audits and road acts do not
+  // leak into the staged frame's ledger.
+  world.audits = [];
+  world.endAudits = [];
+  world.lastAudit = null;
+  world.endRoadActs = [];
+  world.matchRoadActs = [];
+  world.rivalry.blocked = [0, 0];
+  world.rivalry.refused = [0, 0];
+  world.endBiggestHit = null;
   world.scanRoadMemory();
 }
 
@@ -183,7 +193,6 @@ export function stageShot(name, world) {
     buildRoad(world, 0, 0.9);
     world.end = 6;
     for (let i = 0; i < 3; i += 1) world.roughenIce();
-    place(world, 1, 5, 0.1, SHEET.teeY + 0.05); // JUNO shot
     place(world, 1, 0, -0.7, SHEET.teeY - 0.6); // HILDA
     place(world, 0, 0, 0.85, SHEET.teeY - 0.5); // MABEL
     place(world, 0, 3, -0.25, SHEET.teeY - 2.8); // PIP guard
@@ -197,6 +206,21 @@ export function stageShot(name, world) {
       { end: 4, title: 'THE ICEMAN RODE YOUR ROAD', detail: 'built in end 2', team: 1 },
       { end: 5, title: 'PIP HELD THE GUARD', detail: 'still standing at the count', team: 0 },
     ];
+    // JUNO, the ICEMAN's last stone, is genuinely thrown and settled
+    // down the worn ice — so the banner's miss-audit line (forecast
+    // vs actual, road metres, who profits) is the sim's own numbers,
+    // and ROSA's fork is priced against the house JUNO actually made.
+    world.thrown = [5, 5];
+    world.turn = 1;
+    world.phase = PHASE_AIM;
+    const juno = world.throwStone(1, Math.atan2(0.55, SHEET.teeY), 0.5, 1);
+    juno.aiSweep = 'thief';
+    juno.intended = { x: 0.1, y: SHEET.teeY + 0.05, kind: 'draw' };
+    for (let i = 0; i < 60 * 40 && world.phase === PHASE_SLIDE; i += 1) {
+      world.step(STEP, {});
+    }
+    world.banner = null;
+    world.bannerQueue = [];
     world.thrown = [5, 6];
     world.turn = 0;
     world.phase = PHASE_AIM;
@@ -217,8 +241,75 @@ export function stageShot(name, world) {
       title: 'LAST STONE — 5–5',
       sub: 'every road on this ice is one somebody swept',
       team: 0, until: world.time + 99,
+      audit: world.lastAudit ? world.lastAudit.line : null,
     };
     return { screen: SCREEN_PLAY };
+  }
+
+  if (name === 'end' || name === 'over') {
+    // QA frames for the named end/match ledger (not dossier shots):
+    // a scored end with road acts, audits and stone wear behind it.
+    world.rink = RINKS[2]; // NIGHT MARKET ROOF
+    world.rinkIndex = 2;
+    world.opponent = OPPONENTS[2]; // VERA LIND
+    world.opponentIndex = 2;
+    world.end = 2;
+    world.score = [2, 1];
+    buildRoad(world, 0, -0.45);
+    world.end = 4;
+    place(world, 0, 0, 0.3, SHEET.teeY - 0.2); // MABEL shot
+    place(world, 0, 5, -0.6, SHEET.teeY + 0.5); // ROSA
+    place(world, 1, 1, 0.9, SHEET.teeY - 0.7); // CASPAR
+    place(world, 0, 3, -0.45, SHEET.teeY - 2.7); // PIP guard
+    setWear(world, 'BRUNO', { chip: 0.7, scratch: 0.3, hits: 6 });
+    setWear(world, 'PIP', { chip: 0.36, hits: 3 });
+    setWear(world, 'CASPAR', { polish: 0.68 });
+    setWear(world, 'MABEL', { polish: 0.52 });
+    setWear(world, 'NILS', { chip: 0.44, hits: 4 });
+    setWear(world, 'ROSA', { scratch: 0.5 });
+    setCup(world, { YOU: 11, LIND: 12, ICEMAN: 14, AHL: 13, HALE: 10, PETTER: 8, VOSS: 7 });
+    world.rivalry.roadsStolen = [1, 2];
+    world.rivalry.guardsHeld = [2, 1];
+    world.rivalry.steals = [1, 0];
+    world.rivalry.refused = [0, 1];
+    world.rivalry.blocked = [0, 1];
+    world.rivalry.biggestHit = { hitter: 'BRUNO', victim: 'NILS', speed: 3.8, team: 0, end: 4 };
+    world.endBiggestHit = { ...world.rivalry.biggestHit };
+    world.endRoadActs = [
+      { end: 4, kind: 'stolen', team: 1, name: 'CASPAR', owner: 0, builtEnd: 2, metres: 14 },
+      { end: 4, kind: 'blocked', team: 1, name: 'EMIL', owner: 0, builtEnd: 2, metres: 31 },
+    ];
+    world.matchRoadActs = [...world.endRoadActs,
+      { end: 3, kind: 'refused', team: 1, name: 'VERA LIND', owner: 0, builtEnd: 2, metres: 28 }];
+    world.endAudits = [{
+      end: 4, name: 'CASPAR', team: 1, deltaY: 1.2,
+      line: 'AUDIT CASPAR: forecast 0.6 m, actual 1.8 m — 1.2 m long · 14 m of your end-2 road · LIND profits',
+    }];
+    world.lastAudit = world.endAudits[0];
+    world.endEvents = [{
+      team: 0, name: 'MABEL', title: 'MABEL ON THE BUTTON',
+      sub: 'shot stone, buried in the middle', rank: 5,
+    }];
+    world.ledger = [
+      { end: 3, title: 'VERA LIND RODE YOUR ROAD', detail: 'built in end 2', team: 1 },
+      { end: 4, title: 'MABEL ON THE BUTTON', detail: 'shot stone', team: 0 },
+    ];
+    world.thrown = [6, 6];
+    if (name === 'end') {
+      world.scoreEnd();
+      world.banner = null;
+      world.bannerQueue = [];
+      return { screen: SCREEN_PLAY };
+    }
+    world.score = [6, 4];
+    world.endLedger = [
+      ['THE FIRST ROAD', [1, 0]], ['THE ROAD WAR', [0, 1]], ['THE BLOCKADE', [2, 0]],
+      ['THE ROAD WAR', [0, 2]], ['THE COLD WAR', [1, 0]], ['THE LAST ROAD', [2, 1]],
+    ].map(([duelShort, points], i) => ({
+      end: i + 1, duelShort, points, score: [0, 0],
+    }));
+    world.phase = 'over';
+    return { screen: SCREEN_OVER };
   }
 
   if (name === 'records' || name === 'champion') {
