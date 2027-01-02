@@ -4,7 +4,9 @@
 // M mutes, and every entry point is failure-safe for headless runs.
 // Gain budget (conservative, peak well under 1.0 at master 0.8): crowd
 // murmur 0.028 base / +0.09 swell, brush 0.11, granite rumble <=0.14,
-// clack burst <=0.46 decaying in 0.14 s, cues (end/unlock/swap) <=0.16.
+// clack burst <=0.46 decaying in 0.14 s, cues (end/unlock/swap) <=0.16,
+// audit/duel/theft/adapt cues <=0.11 — named moments, never louder
+// than the granite.
 
 export class Sound {
   constructor() {
@@ -133,6 +135,27 @@ export class Sound {
     } else if (type === 'swap') {
       this.tone(880, t, 0.09, 0.07, 'triangle');
       this.tone(660, t + 0.07, 0.11, 0.07, 'triangle');
+    } else if (type === 'audit') {
+      // The miss-audit tick: two soft notes, rising when the stone ran
+      // long of its forecast, falling when it stopped short. A bigger
+      // miss ticks a touch louder, never above the clack.
+      const base = 520 + strength * 160;
+      this.tone(base, t, 0.1, 0.05 + strength * 0.04, 'triangle');
+      this.tone(this._auditLong ? base * 1.25 : base * 0.8,
+        t + 0.09, 0.14, 0.05 + strength * 0.04, 'triangle');
+    } else if (type === 'duel') {
+      // Duel change: a low drum under a held note — the end has a name now.
+      this.tone(196, t, 0.34, 0.11, 'sine');
+      this.tone(294, t + 0.05, 0.3, 0.06, 'triangle');
+    } else if (type === 'theft') {
+      // Road theft: a quick rising steal, brighter when it is done to you.
+      this.tone(659, t, 0.1, 0.06 + strength * 0.03, 'triangle');
+      this.tone(988, t + 0.08, 0.16, 0.06 + strength * 0.03, 'triangle');
+      this.crowdSwell = Math.min(1, this.crowdSwell + 0.35);
+    } else if (type === 'adapt') {
+      // Adaptation callout: one short horn-like blip under the banner.
+      this.tone(440, t, 0.16, 0.07, 'sawtooth');
+      this.tone(440, t, 0.16, 0.04, 'triangle');
     }
   }
 
@@ -144,7 +167,13 @@ export class Sound {
         else if (ev.type === 'end') {
           this.crowdSwell = Math.min(1, this.crowdSwell + ev.strength);
           this.cue('end', ev.strength);
-        } else if (ev.type === 'unlock' || ev.type === 'swap') this.cue(ev.type, ev.strength);
+        } else if (ev.type === 'unlock' || ev.type === 'swap'
+          || ev.type === 'duel' || ev.type === 'theft' || ev.type === 'adapt') {
+          this.cue(ev.type, ev.strength);
+        } else if (ev.type === 'audit') {
+          this._auditLong = !!ev.long;
+          this.cue('audit', ev.strength);
+        }
         else if (ev.type === 'throw') this.crowdSwell = Math.min(1, this.crowdSwell + 0.15);
         else if (ev.type === 'crowd') this.crowdSwell = Math.min(1, this.crowdSwell + ev.strength * 0.9);
       }

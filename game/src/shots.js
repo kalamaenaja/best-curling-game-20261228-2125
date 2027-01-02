@@ -2,13 +2,15 @@
 // stones are thrown with the real physics on a real wear map, sweeping included,
 // so the frame is a moment the game genuinely produces. Same seed, same frame.
 // Each shot proves one judging criterion in its own words:
-// 1-line   consequence moment — Vera rides your end-2 road (callout chip,
-//          metres priced, THE ROAD WAR duel in the top bar);
+// 1-line   consequence moment — Vera rides your signed end-2 road
+//          (ghost label on the ice, callout chip, named sweepers NOA+FEN
+//          with legs draining, THE ROAD WAR duel in the top bar);
 // 2-takeout named opponent act answered — chipped Bruno removes Hilda;
 // 3-rink   named opponent act — Greta refuses your road (callout chip,
 //          THE COLD WAR duel, cup table live);
 // 4-final  final-end decision — forecast coloured over slick vs rough
-//          ice, sweep/save fork priced in metres and road left behind.
+//          ice, fork priced in metres, tired crew legs and the chipped
+//          stone's own forecast delta by name.
 import { OPPONENTS, RINKS, SHEET, STEP } from './config.js';
 import { PHASE_AIM, PHASE_SLIDE } from './world.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
@@ -75,6 +77,18 @@ function setWear(world, name, wear) {
   Object.assign(world.stoneWear[name], wear);
 }
 
+/** Crew legs for the frame: [lead, second] stamina 0..1. */
+function setCrew(world, team, stamina) {
+  stamina.forEach((v, i) => { world.crewState[team][i].stamina = v; });
+}
+
+const chipMarks = (n, seed) => Array.from({ length: n }, (_, i) => ({
+  kind: 'chip', angle: ((seed + i * 137) % 360) / 360 * Math.PI * 2, size: 0.8 + (i % 3) * 0.35,
+}));
+const scratchMarks = (n, seed) => Array.from({ length: n }, (_, i) => ({
+  kind: 'scratch', angle: ((seed + i * 89) % 360) / 360 * Math.PI * 2, size: 0.9,
+}));
+
 function place(world, team, stoneIndex, x, y) {
   const def = world.stoneFor(team, stoneIndex);
   const s = {
@@ -108,9 +122,11 @@ export function stageShot(name, world) {
     world.end = 1; // the road Hale rode was built in end 1
     buildRoadQuiet(world);
     world.end = 4;
+    world.roughenIce(); world.roughenIce(); world.roughenIce();
     // Four ends of contact: Bruno and Hilda carry their chips visibly.
-    setWear(world, 'BRUNO', { chip: 0.38, scratch: 0.3, hits: 5 });
-    setWear(world, 'HILDA', { chip: 0.34, hits: 4 });
+    setWear(world, 'BRUNO', { chip: 0.38, scratch: 0.3, hits: 5, marks: [...chipMarks(2, 40), ...scratchMarks(2, 15)] });
+    setWear(world, 'HILDA', { chip: 0.34, hits: 4, marks: chipMarks(2, 200) });
+    setCrew(world, 0, [0.62, 0.48]); // WREN+ALDO have swept three ends
     setWear(world, 'GRETA', { polish: 0.6 });
     setCup(world, { YOU: 14, HALE: 15, ICEMAN: 17, AHL: 16, LIND: 13, PETTER: 11, VOSS: 10 });
     world.rivalry.roadsStolen[1] = 1;
@@ -150,12 +166,14 @@ export function stageShot(name, world) {
     buildRoad(world, 0, -0.45);
     buildRoad(world, 1, 0.9);
     world.end = 3;
+    world.roughenIce(); world.roughenIce(); // untouched ice, two ends on
     place(world, 0, 2, -0.35, SHEET.teeY - 2.7); // VERA guard
     place(world, 1, 1, 0.5, SHEET.teeY - 0.4); // CASPAR
     place(world, 0, 5, -0.8, SHEET.teeY + 0.3); // ROSA
     place(world, 1, 4, 1.1, SHEET.teeY - 2.2); // EMIL guard
-    setWear(world, 'ROSA', { chip: 0.4 });
+    setWear(world, 'ROSA', { chip: 0.4, marks: chipMarks(2, 120) });
     setWear(world, 'CASPAR', { polish: 0.65 });
+    setCrew(world, 1, [0.58, 0.74]); // SOL+IVAR, legs spent refusing roads
     setCup(world, { YOU: 12, AHL: 15, ICEMAN: 16, HALE: 13, LIND: 14, PETTER: 10, VOSS: 9 });
     world.ledger = [
       { end: 2, title: 'YOU STOLE END 2', detail: 'scored 2 without the hammer', team: 0 },
@@ -197,7 +215,9 @@ export function stageShot(name, world) {
     place(world, 0, 0, 0.85, SHEET.teeY - 0.5); // MABEL
     place(world, 0, 3, -0.25, SHEET.teeY - 2.8); // PIP guard
     place(world, 1, 2, 0.55, SHEET.teeY - 2.4); // NILS guard
-    setWear(world, 'ROSA', { chip: 0.58, scratch: 0.35, hits: 4 });
+    setWear(world, 'ROSA', { chip: 0.58, scratch: 0.35, hits: 4, marks: [...chipMarks(3, 75), ...scratchMarks(2, 30)] });
+    setCrew(world, 0, [0.36, 0.52]); // last end, tired legs priced in the fork
+    setCrew(world, 1, [0.66, 0.71]);
     setWear(world, 'JUNO', { polish: 0.7 });
     setWear(world, 'NILS', { chip: 0.45 });
     setCup(world, { YOU: 21, ICEMAN: 22, AHL: 19, LIND: 18, HALE: 17, PETTER: 15, VOSS: 14 });
@@ -257,12 +277,15 @@ export function stageShot(name, world) {
     world.score = [2, 1];
     buildRoad(world, 0, -0.45);
     world.end = 4;
+    world.roughenIce(); world.roughenIce(); world.roughenIce();
     place(world, 0, 0, 0.3, SHEET.teeY - 0.2); // MABEL shot
     place(world, 0, 5, -0.6, SHEET.teeY + 0.5); // ROSA
     place(world, 1, 1, 0.9, SHEET.teeY - 0.7); // CASPAR
     place(world, 0, 3, -0.45, SHEET.teeY - 2.7); // PIP guard
-    setWear(world, 'BRUNO', { chip: 0.7, scratch: 0.3, hits: 6 });
-    setWear(world, 'PIP', { chip: 0.36, hits: 3 });
+    setWear(world, 'BRUNO', { chip: 0.7, scratch: 0.3, hits: 6, marks: [...chipMarks(3, 10), ...scratchMarks(2, 60)] });
+    setWear(world, 'PIP', { chip: 0.36, hits: 3, marks: chipMarks(2, 300) });
+    setCrew(world, 0, [0.55, 0.44]);
+    setCrew(world, 1, [0.7, 0.63]);
     setWear(world, 'CASPAR', { polish: 0.68 });
     setWear(world, 'MABEL', { polish: 0.52 });
     setWear(world, 'NILS', { chip: 0.44, hits: 4 });
@@ -355,9 +378,12 @@ export function stageShot(name, world) {
   world.score = [2, 1];
   buildRoad(world, 0, -0.45);
   world.end = 4;
+  world.roughenIce(); world.roughenIce(); world.roughenIce();
   place(world, 0, 0, 0.55, SHEET.teeY - 0.35); // MABEL shot
   place(world, 0, 2, -1.15, SHEET.teeY - 2.5); // VERA (your stone) guard
   setWear(world, 'CASPAR', { polish: 0.68 });
+  setCrew(world, 1, [0.44, 0.67]); // NOA is labouring, FEN still fresh
+  setCrew(world, 0, [0.72, 0.8]);
   setCup(world, { YOU: 11, LIND: 12, ICEMAN: 14, AHL: 13, HALE: 10, PETTER: 8, VOSS: 7 });
   world.rivalry.roadsStolen[1] = 1;
   world.ledger = [

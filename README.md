@@ -11,8 +11,8 @@ Build a highway and live with who rides it. 8 named rinks — a dockside
 warehouse, a frozen lake, a night-market roof, a granary, harbour ice, a
 chapel hall, a foundry, and the Long House — each drawn as its own place
 with its own crowd, boards, and texture showing through the ice. 12 named
-stones, each with its own band mark and handle; 6 skips in their own kit
-who visibly build roads with two sweepers, guard rough ice with the brush
+stones, no two sharing a band mark, handle or grip; 6 skips in their own kit
+who visibly build roads with two named sweepers apiece, guard rough ice with the brush
 planted, or steal yours. Hammer, guards, takeouts,
 draws to the button — and a forecast that prices every throw before you
 release it.
@@ -92,6 +92,33 @@ thick cyan where the SAVE line rides a slick road, thin orange where
 rough ice grabs and bends it, the SWEEP line in yellow over polish —
 labelled on the sheet where each run happens, with the fork priced in
 metres gained and metres of road left behind for the opponent.
+
+The systems under the duel are named too. No two of the twelve stones
+share a band mark, handle colour or grip shape, and the match writes on
+them mark by mark — chip bites at the angle the hit landed, scratch
+lines from rough ice, shine arcs as polish builds — while the aim panel
+prices the granite in hand against fresh granite on the same aim
+("ROSA chipped: 1.4 m shorter than fresh, 0.2 m more bend"). Each team
+sweeps with two named sweepers (WREN+ALDO for you, NOA+FEN for Lind,
+VESK+HALD for the Iceman) in their own kit, name and legs bar over each
+brush, polish visibly smearing cyan under it as it lands. Sweeping
+drains their stamina; a tired pair buys fewer metres and deposits less
+polish, and the fork panel prices the crew by name and percent before
+you commit — the forecast already uses their real legs, not fresh ones.
+The ice itself files a report every end, merged into the condition
+chip: how much of the sheet is rough, how much is slick road, and this
+rink's own roughening and polish rates (the lake roughens half again
+as fast as the warehouse; the chapel barely roughens at all), with the
+same report in the end ledger. Roads from earlier ends are signed on
+the sheet — "YOUR END-2 ROAD · 28M" ghost-labelled beside the polish —
+so riding one is a named theft, not an accident. And the skips adapt
+to the duel they are in: blockade their road and they peel your guard
+(or curl around it while it is a free guard), win the road war and
+they guard the lane they stole, steal theirs and they block it, refuse
+them a road and the rough lane gets the guard — each change announced
+once per end through the banner queue, with its own sound cue alongside
+the audit tick, the duel drum and the road-theft rise, all kept under
+the granite.
 
 Every end also has one named ice condition, rotating predictably per
 rink and announced on a banner and a chip: frost grabs and bends, heavy

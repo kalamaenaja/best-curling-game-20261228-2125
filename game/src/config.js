@@ -120,21 +120,23 @@ export const RINKS = [
   },
 ];
 
-// Twelve named stones. Weight changes how far they run and how they collide;
-// the band is drawn on the stone; curl is how much rotation they take.
+// Twelve named stones, no two alike: weight changes how far they run and how
+// they collide; each carries its own band mark (twelve distinct patterns),
+// handle colour and grip shape (bar / knob / loop), all drawn on the granite;
+// curl is how much rotation they take.
 export const STONES = [
-  { name: 'MABEL', kg: 19.4, curl: 1.05, band: '#c0392b', note: 'heavy, honest', mark: 'stripe2', handle: '#f2c94c' },
-  { name: 'OTTO', kg: 19.1, curl: 0.9, band: '#c0392b', note: 'runs straight', mark: 'dots', handle: '#e8edf2' },
-  { name: 'VERA', kg: 18.6, curl: 1.25, band: '#c0392b', note: 'bends late', mark: 'ring', handle: '#f4ead5' },
-  { name: 'PIP', kg: 17.9, curl: 1.35, band: '#c0392b', note: 'light, lively', mark: 'star', handle: '#ffd166' },
-  { name: 'BRUNO', kg: 19.8, curl: 0.8, band: '#c0392b', note: 'a wall with a handle', mark: 'cross', handle: '#2c3542' },
-  { name: 'ROSA', kg: 18.9, curl: 1.1, band: '#c0392b', note: 'likes the centre', mark: 'slash', handle: '#f7c8d8' },
-  { name: 'HILDA', kg: 19.3, curl: 0.95, band: '#1f5fa8', note: 'never hurries', mark: 'stripe2', handle: '#f2c94c' },
-  { name: 'CASPAR', kg: 18.4, curl: 1.2, band: '#1f5fa8', note: 'curls on command', mark: 'ring', handle: '#bfe3ff' },
-  { name: 'NILS', kg: 19.6, curl: 0.85, band: '#1f5fa8', note: 'takeout weight', mark: 'cross', handle: '#e8edf2' },
-  { name: 'GRETA', kg: 18.8, curl: 1.15, band: '#1f5fa8', note: 'draws to the button', mark: 'dots', handle: '#ffd166' },
-  { name: 'EMIL', kg: 18.1, curl: 1.3, band: '#1f5fa8', note: 'skips on slick ice', mark: 'slash', handle: '#c8f2d8' },
-  { name: 'JUNO', kg: 19.0, curl: 1.0, band: '#1f5fa8', note: 'the closer', mark: 'star', handle: '#f4ead5' },
+  { name: 'MABEL', kg: 19.4, curl: 1.05, band: '#c0392b', note: 'heavy, honest', mark: 'stripe2', handle: '#f2c94c', grip: 'bar' },
+  { name: 'OTTO', kg: 19.1, curl: 0.9, band: '#c0392b', note: 'runs straight', mark: 'dots', handle: '#e8edf2', grip: 'knob' },
+  { name: 'VERA', kg: 18.6, curl: 1.25, band: '#c0392b', note: 'bends late', mark: 'ring', handle: '#f4ead5', grip: 'loop' },
+  { name: 'PIP', kg: 17.9, curl: 1.35, band: '#c0392b', note: 'light, lively', mark: 'star', handle: '#ffd166', grip: 'knob' },
+  { name: 'BRUNO', kg: 19.8, curl: 0.8, band: '#c0392b', note: 'a wall with a handle', mark: 'cross', handle: '#2c3542', grip: 'bar' },
+  { name: 'ROSA', kg: 18.9, curl: 1.1, band: '#c0392b', note: 'likes the centre', mark: 'slash', handle: '#f7c8d8', grip: 'loop' },
+  { name: 'HILDA', kg: 19.3, curl: 0.95, band: '#1f5fa8', note: 'never hurries', mark: 'stripe3', handle: '#ffb703', grip: 'bar' },
+  { name: 'CASPAR', kg: 18.4, curl: 1.2, band: '#1f5fa8', note: 'curls on command', mark: 'ringdot', handle: '#bfe3ff', grip: 'loop' },
+  { name: 'NILS', kg: 19.6, curl: 0.85, band: '#1f5fa8', note: 'takeout weight', mark: 'checker', handle: '#d7e2ee', grip: 'knob' },
+  { name: 'GRETA', kg: 18.8, curl: 1.15, band: '#1f5fa8', note: 'draws to the button', mark: 'chevron', handle: '#ffe08a', grip: 'bar' },
+  { name: 'EMIL', kg: 18.1, curl: 1.3, band: '#1f5fa8', note: 'skips on slick ice', mark: 'half', handle: '#c8f2d8', grip: 'loop' },
+  { name: 'JUNO', kg: 19.0, curl: 1.0, band: '#1f5fa8', note: 'the closer', mark: 'diamond', handle: '#fff3d6', grip: 'knob' },
 ];
 
 // Six skips you meet across the rinks. Style is how they treat the wear map:
@@ -206,6 +208,42 @@ export const CONDITIONS = {
     id: 'crosswind', name: 'CROSSWIND', friction: 1, curl: 1, wind: 0.0085,
     effect: 'pushes stones sideways — aim off',
   },
+};
+
+// Two named sweepers per team. Power is how hard the brush bites at full
+// legs, endurance how slowly the legs go: sweeping drains stamina, a tired
+// pair sweeps weaker (less distance bought, less polish deposited), and the
+// fork panel prices the crew by name before you commit. Each wears their
+// own coat/hat/scarf so the pair reads as two people, not two clones.
+export const CREWS = {
+  YOU: [
+    { name: 'WREN', power: 1.06, endurance: 1.1, outfit: { coat: '#a93226', hat: 'beanie', scarf: '#f4ead5', skin: '#f0c8a8', hair: '#22202a' } },
+    { name: 'ALDO', power: 0.98, endurance: 0.9, outfit: { coat: '#7b241c', hat: 'flat', scarf: '#f2c94c', skin: '#c98a5e', hair: '#1d1d1d' } },
+  ],
+  VOSS: [
+    { name: 'SIF', power: 1.02, endurance: 1.0, outfit: { coat: '#1f5fa8', hat: 'cap', scarf: '#f4ead5', skin: '#eec39f', hair: '#b5524a' } },
+    { name: 'ORO', power: 0.96, endurance: 1.15, outfit: { coat: '#274b73', hat: 'beanie', scarf: '#e8b04b', skin: '#a96f47', hair: '#1d1d1d' } },
+  ],
+  PETTER: [
+    { name: 'ANSELM', power: 0.94, endurance: 1.2, outfit: { coat: '#4a4238', hat: 'flat', scarf: '#d9d3c3', skin: '#d99e73', hair: '#cfcfcf' } },
+    { name: 'RUT', power: 1.0, endurance: 0.95, outfit: { coat: '#5d5346', hat: 'hood', scarf: '#a33b2e', skin: '#e8b48c', hair: '#5a3a22' } },
+  ],
+  LIND: [
+    { name: 'NOA', power: 1.08, endurance: 0.9, outfit: { coat: '#5b2a4a', hat: 'cap', scarf: '#f4ead5', skin: '#a96f47', hair: '#1d1d1d' } },
+    { name: 'FEN', power: 0.97, endurance: 1.1, outfit: { coat: '#7a3a5e', hat: 'beanie', scarf: '#e5638c', skin: '#f0c8a8', hair: '#22202a' } },
+  ],
+  HALE: [
+    { name: 'GOR', power: 1.12, endurance: 0.85, outfit: { coat: '#333a44', hat: 'beanie', scarf: '#d9d3c3', skin: '#c98a5e', hair: '#1d1d1d' } },
+    { name: 'MIRA', power: 1.0, endurance: 1.05, outfit: { coat: '#454f5c', hat: 'cap', scarf: '#e07a5f', skin: '#eec39f', hair: '#5a3a22' } },
+  ],
+  AHL: [
+    { name: 'SOL', power: 1.04, endurance: 1.15, outfit: { coat: '#2e5a50', hat: 'hood', scarf: '#f2c94c', skin: '#f0c8a8', hair: '#b5524a' } },
+    { name: 'IVAR', power: 0.95, endurance: 1.0, outfit: { coat: '#24473f', hat: 'flat', scarf: '#f4ead5', skin: '#e8b48c', hair: '#cfcfcf' } },
+  ],
+  ICEMAN: [
+    { name: 'VESK', power: 1.1, endurance: 1.1, outfit: { coat: '#16222e', hat: 'hood', scarf: '#e8edf2', skin: '#d8b294', hair: '#e8edf2' } },
+    { name: 'HALD', power: 1.04, endurance: 1.2, outfit: { coat: '#1f3242', hat: 'beanie', scarf: '#9fd8f2', skin: '#a96f47', hair: '#22202a' } },
+  ],
 };
 
 export const PLAYER = { name: 'YOU', team: 'YOU', colour: '#c0392b' };

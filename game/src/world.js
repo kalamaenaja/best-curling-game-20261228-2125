@@ -2,7 +2,7 @@
 // The wear grid is the heart of the game — sweeping writes slickness into the ice,
 // and every later stone, yours or theirs, reads what was written.
 
-import { CONDITIONS, MATCH, OPPONENTS, PHYSICS, RINKS, SHEET, STONES, WEAR } from './config.js';
+import { CONDITIONS, CREWS, MATCH, OPPONENTS, PHYSICS, RINKS, SHEET, STONES, WEAR } from './config.js';
 import { makeRandom } from './random.js';
 
 export const PHASE_AIM = 'aim'; // player choosing line/weight/curl
@@ -25,6 +25,7 @@ const SKIP_LINES = {
     hammer: ['Blank. Hammer stays mine.', 'One point was too cheap.'],
     refuses: ['Not your lane. Never was.'],
     blocks: ['Your road ends at my guard.'],
+    adapt: ['You changed the ice. So do I.', 'New duel, new answer.'],
   },
   keeper: {
     roadStolen: ['Even I take a free road.', 'Once. Do not expect it again.'],
@@ -35,6 +36,7 @@ const SKIP_LINES = {
     hammer: ['Blank. The hammer stays home.', 'Patience keeps the last stone.'],
     refuses: ['Rough ice. Honest ice.', 'I do not ride other people\'s roads.'],
     blocks: ['The guard stands on your lane.'],
+    adapt: ['The duel changed. The guard answers.', 'Read the ice, then answer it.'],
   },
   highway: {
     roadStolen: ['Roads are for riding!', 'Sweep it and I will drive it.'],
@@ -45,6 +47,7 @@ const SKIP_LINES = {
     hammer: ['Blank keeps my hammer. Worth it.', 'One point? I keep the hammer.'],
     refuses: ['Too slow. I build my own.'],
     blocks: ['Parked. Right on your fast lane.'],
+    adapt: ['New duel? New motorway!', 'You block, I peel. Simple.'],
   },
 };
 
@@ -140,7 +143,17 @@ export class World {
     // takeouts, scratches from rough ice, polish from roads and sweeping.
     // Condition changes how the stone runs (see stepStone), not just its look.
     this.stoneWear = {};
-    for (const def of STONES) this.stoneWear[def.name] = { chip: 0, scratch: 0, polish: 0, hits: 0 };
+    for (const def of STONES) {
+      // marks: the visible history on the granite — each chip/scratch
+      // event leaves one drawn mark at its own angle, capped so a
+      // battered stone reads battered, not noisy.
+      this.stoneWear[def.name] = { chip: 0, scratch: 0, polish: 0, hits: 0, marks: [] };
+    }
+    // Sweep crew legs, per team slot: stamina drains while their brush
+    // is down, recovers between stones and ends. Names/power/endurance
+    // come from CREWS by team, so staged opponents bring their own pair.
+    this.crewState = [0, 1].map(() => [{ stamina: 1, swept: 0 }, { stamina: 1, swept: 0 }]);
+    this.adaptAnnounced = new Set(); // adaptation callouts, once per duel per end
     // Roads each team has built, remembered across ends: lane -> built end.
     this.roadMemory = []; // {team, lane, end, cells}
     this.rivalry = {
@@ -196,7 +209,7 @@ export class World {
     this.time = 0;
     this.moving = null;
     this.sweeping = false;
-    this.brush = { x: 0, y: 0, active: false, team: 0, style: 'player', count: 2 };
+    this.brush = { x: 0, y: 0, active: false, team: 0, style: 'player', count: 2, power: 1, crew: [] };
     this.impact = null; // {x, y, at} last hard stone-on-stone hit, for rendering
     this.trail = []; // brush trail points for rendering {x, y, age, team}
     this.lastShot = null;
@@ -295,6 +308,97 @@ export class World {
     if (label === 'POLISHED') return 'polished — runs long, barely bends';
     if (label === 'MARKED') return 'marked — starting to show the match';
     return 'fresh granite';
+  }
+
+  /** Leave one visible mark on the granite (chip bite / scratch line). */
+  addMark(name, kind, angle, size = 1) {
+    const w = this.wearOf(name);
+    if (!w.marks) w.marks = [];
+    w.marks.push({ kind, angle, size });
+    if (w.marks.length > 7) w.marks.shift();
+  }
+
+  /** The two named sweepers of a team, with live legs. */
+  crewFor(team) {
+    const defs = CREWS[team === 0 ? 'YOU' : this.opponent.team] || CREWS.YOU;
+    return defs.map((d, i) => ({
+      ...d, slot: i,
+      stamina: this.crewState[team][i].stamina,
+      swept: this.crewState[team][i].swept,
+      // A tired sweeper sweeps weaker: at empty legs the brush bites
+      // at barely half strength, whatever their fresh power is.
+      eff: d.power * (0.52 + 0.48 * this.crewState[team][i].stamina),
+    }));
+  }
+
+  /** Brush strength of the crew that would sweep: both, or the fresher
+   *  one alone (thief/keeper send one brush until late). ~1 = fresh. */
+  crewPower(team, count = 2) {
+    const crew = this.crewFor(team);
+    if (count >= 2) return (crew[0].eff + crew[1].eff) / 2;
+    return Math.max(crew[0].eff, crew[1].eff);
+  }
+
+  crewLabel(team, count = 2) {
+    const crew = this.crewFor(team);
+    const pct = Math.round(this.crewPower(team, count) * 100);
+    const names = count >= 2 ? `${crew[0].name}+${crew[1].name}`
+      : crew[crew[0].eff >= crew[1].eff ? 0 : 1].name;
+    const legs = Math.min(...crew.map((c) => c.stamina));
+    return { names, pct, tired: legs < 0.45 };
+  }
+
+  /**
+   * The named ice report for this end: how much of the sheet is rough,
+   * how much is slick road, and this rink's own rates — untouched ice
+   * roughens at rink.roughen per end, swept paths take polish at
+   * rink.polish. Read off the wear grid, never invented.
+   */
+  iceReport() {
+    let rough = 0; let slick = 0; let total = 0;
+    for (let i = 0; i < this.wear.length; i += 1) {
+      total += 1;
+      if (this.wear[i] < -0.12) rough += 1;
+      else if (this.wear[i] > 0.3) slick += 1;
+    }
+    const roughPct = Math.round((rough / total) * 100);
+    const slickPct = Math.round((slick / total) * 100);
+    return {
+      roughPct, slickPct,
+      roughenRate: this.rink.roughen, polishRate: this.rink.polish,
+      line: `rough ${roughPct}% · slick roads ${slickPct}% · roughens ×${this.rink.roughen.toFixed(2).replace(/0$/, '')}/end · polish ×${this.rink.polish.toFixed(2).replace(/0$/, '')}`,
+    };
+  }
+
+  /**
+   * What this stone's condition does to THIS throw, by name: the same
+   * aim forecast again with fresh granite, priced in metres long/short
+   * and sideways bend. Cached per aim+wear so the panel can ask every
+   * frame without re-simulating.
+   */
+  stoneForecastNote(def, fc) {
+    const w = this.wearOf(def.name);
+    if (w.chip < 0.05 && w.scratch < 0.05 && w.polish < 0.05) {
+      return `${def.name} fresh — forecast is the granite's own`;
+    }
+    const key = [def.name, this.aim.angle.toFixed(4), this.aim.power.toFixed(3),
+      this.aim.curl, w.chip.toFixed(2), w.scratch.toFixed(2), w.polish.toFixed(2),
+      this.end, this.stones.filter((st) => st.live).length].join('|');
+    if (this._stoneNoteCache && this._stoneNoteCache.key === key) return this._stoneNoteCache.note;
+    const saved = this.stoneWear[def.name];
+    this.stoneWear[def.name] = { chip: 0, scratch: 0, polish: 0, hits: 0, marks: [] };
+    const fresh = this.forecast(this.aim.angle, this.aim.power, this.aim.curl, { def, team: 0 });
+    this.stoneWear[def.name] = saved;
+    const dy = fc.y - fresh.y;
+    const dx = fc.x - fresh.x;
+    const label = this.wearLabel(def.name).toLowerCase();
+    const run = Math.abs(dy) < 0.08 ? 'runs true'
+      : `${Math.abs(dy).toFixed(1)} m ${dy > 0 ? 'longer' : 'shorter'} than fresh`;
+    const bend = Math.abs(dx) < 0.06 ? 'bends true'
+      : `${Math.abs(dx).toFixed(1)} m ${dx * this.aim.curl > 0 ? 'more bend' : 'straighter'}`;
+    const note = `${def.name} ${label}: ${run}, ${bend}`;
+    this._stoneNoteCache = { key, note };
+    return note;
   }
 
   standings() {
@@ -594,6 +698,13 @@ export class World {
       blocked: [...this.rivalry.blocked],
     };
     if (this.duelAnnounced) this.duelAnnounced.clear();
+    if (this.adaptAnnounced) this.adaptAnnounced.clear();
+    // Legs come back between ends — never all the way by the last end.
+    if (this.crewState) {
+      for (const team of this.crewState) {
+        for (const c of team) c.stamina = Math.min(1, c.stamina + 0.2);
+      }
+    }
     this.moving = null;
     this.phaseTime = 0;
     // Team without hammer throws first.
@@ -696,7 +807,14 @@ export class World {
     friction *= 1 + 0.07 * wear.chip + 0.13 * wear.scratch - 0.08 * wear.polish;
     if (!this.forecasting) {
       if (slick > 0.45) wear.polish = Math.min(1, wear.polish + dt * 0.008);
-      if (slick < -0.15) wear.scratch = Math.min(1, wear.scratch + dt * 0.016);
+      if (slick < -0.15) {
+        const before = Math.floor(wear.scratch * 6);
+        wear.scratch = Math.min(1, wear.scratch + dt * 0.016);
+        // Rough ice writes on the granite a line at a time.
+        if (Math.floor(wear.scratch * 6) > before) {
+          this.addMark(s.def.name, 'scratch', (wear.scratch * 9.7 + s.x) % (Math.PI * 2), 0.8);
+        }
+      }
     }
     // Named ice condition: frost/heavy change friction and curl everywhere,
     // the wet patch only inside its glossy ellipse, crosswind pushes
@@ -714,17 +832,20 @@ export class World {
       && Math.abs(this.brush.x - s.x) < 0.55
       && this.brush.y > s.y - 0.2 && this.brush.y < s.y + 1.6;
     if (swept) {
-      friction *= 1 - PHYSICS.sweepFrictionCut;
+      // The crew's legs are in the physics: a tired pair buys less
+      // distance and deposits less polish than a fresh pair.
+      const brushPower = this.brush.power || 1;
+      friction *= 1 - PHYSICS.sweepFrictionCut * brushPower;
       s.sweptBy += dt;
       if (!this.forecasting) wear.polish = Math.min(1, wear.polish + dt * 0.012);
-      this.deposit(this.brush.x, this.brush.y, WEAR.sweepDeposit * dt, s.team);
+      this.deposit(this.brush.x, this.brush.y, WEAR.sweepDeposit * dt * brushPower, s.team);
     }
     // Curl: lateral acceleration grows as the stone slows, dies on slick ice.
     let curlAccel = PHYSICS.curlRate * s.spin * (0.35 + 0.65 * Math.min(1, 1.6 / (speed + 0.4)));
     curlAccel *= 1 - WEAR.curlCut * Math.max(0, slick);
     curlAccel *= 1 + 0.38 * wear.chip + 0.12 * wear.scratch - 0.16 * wear.polish;
     curlAccel *= condCurl;
-    if (swept) curlAccel *= 1 - PHYSICS.sweepCurlCut;
+    if (swept) curlAccel *= 1 - PHYSICS.sweepCurlCut * Math.min(1.15, this.brush.power || 1);
     const ux = s.vx / speed; const uy = s.vy / speed;
     if (cond.wind) s.vx += cond.wind * dt;
     s.vx += (-uy * curlAccel) * dt;
@@ -783,6 +904,13 @@ export class World {
           const beforeLabel = this.wearLabel(victim.def.name);
           hw.chip = Math.min(1, hw.chip + chipAmt * 0.55);
           vw.chip = Math.min(1, vw.chip + chipAmt);
+          // The bite lands where the hit landed, and stays drawn there.
+          if (chipAmt > 0.05) {
+            this.addMark(victim.def.name, 'chip',
+              Math.atan2(hitter.y - victim.y, hitter.x - victim.x), 0.6 + chipAmt * 2.2);
+            this.addMark(hitter.def.name, 'chip',
+              Math.atan2(victim.y - hitter.y, victim.x - hitter.x), 0.45 + chipAmt * 1.4);
+          }
           hw.hits += 1; vw.hits += 1;
           if (beforeLabel !== this.wearLabel(victim.def.name)
             && (this.wearLabel(victim.def.name) === 'CHIPPED'
@@ -904,6 +1032,9 @@ export class World {
       owner, builtEnd: built ? built.end : null,
       profitTeam, profitLabel, profitWhy, cause, line,
     };
+    if (!this.staging) {
+      this.sfx.push({ type: 'audit', strength: Math.min(1, Math.abs(deltaY) / 2), long: deltaY >= 0 });
+    }
     this.audits.push(audit);
     this.endAudits.push(audit);
     this.lastAudit = audit;
@@ -941,6 +1072,7 @@ export class World {
       if ((s.rodeOther || 0) > 4 && owner !== -1 && owner !== s.team) {
         this.roadsRidden[s.team] += 1;
         this.rivalry.roadsStolen[s.team] += 1;
+        if (!this.staging) this.sfx.push({ type: 'theft', strength: s.team === 1 ? 0.9 : 0.6 });
         if (s.team === 0 && !this.staging) ensureRecords(this.cup).roadsStolen += 1;
         if (s.team === 1) {
           this.styleStats.roadStolen += 1;
@@ -1268,11 +1400,91 @@ export class World {
       };
       return;
     }
+    // Opponent adaptation: the skip answers the named duel, not just
+    // the house. A blockade on their road gets peeled, a road war gets
+    // the stolen lane guarded, your theft gets their lane blocked, a
+    // cold war gets the rough lane guarded. Hammer arithmetic above
+    // still outranks it — adaptation never spends a priced blank.
+    let adapt = null;
+    if (!strategy) {
+      const duel = this.duelState();
+      const strongest = (team) => this.roadMemory.filter((r) => r.team === team)
+        .sort((a, b) => b.cells - a.cells)[0] || null;
+      const yourRoad = strongest(0);
+      const theirRoad = strongest(1);
+      const guardAt = (team, road) => (road ? this.stones.find((st) => st.live
+        && st.guard && st.team === team && Math.abs(st.x - road.lane) < 0.55) : null);
+      const ownGuardNear = (x) => this.stones.some((st) => st.live
+        && st.guard && st.team === 1 && Math.abs(st.x - x) < 0.7);
+      if (duel.key.startsWith('blockade-you') && theirRoad) {
+        const guard = guardAt(0, theirRoad);
+        if (guard && thrownTotal > MATCH.freeGuardStones) {
+          adapt = {
+            kind: 'peel', targetX: guard.x, targetY: guard.y, targetName: guard.def.name,
+            key: duel.key, title: `${opp.name} PEELS YOUR BLOCKADE`,
+            sub: `${guard.def.name} sits on their end-${theirRoad.end} road — it comes off now`,
+          };
+        } else if (guard) {
+          // Free guard: the peel is illegal yet, so curl around it.
+          adapt = {
+            kind: 'draw', targetX: theirRoad.lane + (theirRoad.lane > 0 ? -0.95 : 0.95),
+            targetY: SHEET.teeY - 0.2, targetName: null, key: duel.key,
+            title: `${opp.name} CURLS AROUND YOUR BLOCKADE`,
+            sub: `${guard.def.name} is a free guard — the peel waits, the draw does not`,
+          };
+        }
+      } else if (duel.key.startsWith('blockade:') && yourRoad) {
+        adapt = {
+          kind: 'draw', targetX: yourRoad.lane, targetY: SHEET.teeY - 0.2, targetName: null,
+          key: duel.key, title: `${opp.name} HOLDS THE BLOCKADE`,
+          sub: `draws in behind the guard on your end-${yourRoad.end} road`,
+        };
+      } else if (duel.key.startsWith('road-war:') && yourRoad
+        && !ownGuardNear(yourRoad.lane)
+        && this.thrown[1] < MATCH.stonesPerEnd - 1) {
+        adapt = {
+          kind: 'guard', targetX: yourRoad.lane, targetY: SHEET.teeY - SHEET.houseR - 1.1,
+          targetName: null, key: duel.key,
+          title: `${opp.name} GUARDS THE LANE THEY STOLE`,
+          sub: `a guard on your end-${yourRoad.end} road — the lane is theirs to close now`,
+        };
+      } else if (duel.key.startsWith('road-war-you') && theirRoad
+        && !ownGuardNear(theirRoad.lane)
+        && this.thrown[1] < MATCH.stonesPerEnd - 1) {
+        adapt = {
+          kind: 'guard', targetX: theirRoad.lane, targetY: SHEET.teeY - SHEET.houseR - 1.1,
+          targetName: null, key: duel.key,
+          title: `${opp.name} BLOCKS YOUR THEFT`,
+          sub: `guard planted on their end-${theirRoad.end} road — ride it no more`,
+        };
+      } else if (duel.key.startsWith('cold-war') && yourRoad
+        && !ownGuardNear(yourRoad.lane > 0 ? -0.9 : 0.9)
+        && this.thrown[1] < MATCH.stonesPerEnd - 1) {
+        adapt = {
+          kind: 'guard', targetX: yourRoad.lane > 0 ? -0.9 : 0.9,
+          targetY: SHEET.teeY - SHEET.houseR - 1.1, targetName: null, key: duel.key,
+          title: `${opp.name} GUARDS THE ROUGH LANE`,
+          sub: 'your road refused again — the rough lane gets the guard',
+        };
+      } else if (duel.key.startsWith('highway') && theirRoad
+        && !ownGuardNear(theirRoad.lane)
+        && this.thrown[1] < MATCH.stonesPerEnd - 1) {
+        adapt = {
+          kind: 'guard', targetX: theirRoad.lane, targetY: SHEET.teeY - SHEET.houseR - 1.1,
+          targetName: null, key: duel.key,
+          title: `${opp.name} GUARDS THEIR HIGHWAY`,
+          sub: `the end-${theirRoad.end} road gets a guard before you can ride it`,
+        };
+      }
+    }
     const wantTakeout = shotStone && shotStone.team === 0
       && (strategy === 'steal-or-die' || strategy === 'protect-lead'
         || this.rand() < opp.aggression + (this.thrown[1] >= MATCH.stonesPerEnd - 1 ? 0.3 : 0));
     let targetName = null;
-    if (wantTakeout) {
+    if (adapt) {
+      kind = adapt.kind;
+      targetX = adapt.targetX; targetY = adapt.targetY; targetName = adapt.targetName;
+    } else if (wantTakeout) {
       kind = 'takeout';
       targetX = shotStone.x; targetY = shotStone.y; targetName = shotStone.def.name;
     } else if (guards.length > 0 && thrownTotal > MATCH.freeGuardStones
@@ -1338,6 +1550,7 @@ export class World {
         memory = { action: 'refuses', builtEnd: refused.end, lane: refused.lane };
       }
     }
+    if (adapt) memory = null; // the adaptation callout carries this throw
     // Stone order by wear: the skip reads the granite before throwing.
     // Takeouts want heavy and unchipped; draws want polished and true;
     // guards are where a battered stone gets spent to save a good one.
@@ -1365,7 +1578,7 @@ export class World {
       }
     }
     this.aiPlan = {
-      kind, targetX, targetY, targetName, memory, stoneSwap, strategy,
+      kind, targetX, targetY, targetName, memory, stoneSwap, strategy, adapt,
       delay: 0.8 + this.rand() * 0.55,
     };
   }
@@ -1428,7 +1641,10 @@ export class World {
     let best = null;
     const scan = (angles, powers) => {
       for (const angle of angles) for (const power of powers) {
-        const fc = this.forecast(angle, power, curlDir, { sweep: true, sweepFromY });
+        const fc = this.forecast(angle, power, curlDir, {
+          sweep: true, sweepFromY,
+          sweepCount: this.opponent.style === 'highway' ? 2 : 1,
+        });
         const v = score(fc, power);
         if (!best || v < best.v) best = { v, angle, power };
       }
@@ -1485,6 +1701,16 @@ export class World {
         `${sw.nowLabel.toLowerCase()} now — saves ${sw.saved} (${sw.savedLabel.toLowerCase()}) for later`, 1, 2.8);
       this.addLedger(`${opp.name} SWAPPED STONES`,
         `${sw.now} thrown, ${sw.saved} saved — wear decides the order`, 1);
+    }
+    if (plan.adapt && !this.adaptAnnounced.has(plan.adapt.key)) {
+      // Announced through the one banner queue, once per duel per end:
+      // the plan adapts every throw, the callout names the change once.
+      this.adaptAnnounced.add(plan.adapt.key);
+      this.pushBanner(plan.adapt.title, plan.adapt.sub, 1, 3.2,
+        { kind: 'callout', quote: this.skipQuote('adapt') });
+      this.lastDialogueAt = this.time;
+      this.addLedger(plan.adapt.title, plan.adapt.sub, 1);
+      if (!this.staging) this.sfx.push({ type: 'adapt', strength: 0.7 });
     }
     if (plan.memory) {
       // Rival callout chip: named act + quote + priced consequence,
@@ -1578,7 +1804,13 @@ export class World {
     this.forecasting = true;
     for (let i = 0; i < 60 * 30 && s.moving && s.live; i += 1) {
       if (opts.sweep && s.y >= (opts.sweepFromY || 0)) {
-        this.brush = { x: s.x, y: s.y + 0.85, active: true, team: s.team, style: 'player', count: 2 };
+        this.brush = {
+          x: s.x, y: s.y + 0.85, active: true, team: s.team, style: 'player', count: 2,
+          // The priced fork uses the crew's real legs, not fresh ones.
+          power: opts.sweepPower !== undefined ? opts.sweepPower
+            : this.crewPower(s.team, opts.sweepCount || 2),
+          crew: [],
+        };
       } else if (opts.sweep) this.brush.active = false;
       this.stepStone(s, STEP_FORECAST);
       if (i % 6 === 0) path.push({ x: s.x, y: s.y, slick: this.slickAt(s.x, s.y) });
@@ -1626,6 +1858,7 @@ export class World {
           this.duelAnnounced.add(duel.key);
           this.lastDuelBannerAt = this.time;
           this.pushBanner(duel.title, duel.detail, duel.team, 3.4);
+          if (!this.staging) this.sfx.push({ type: 'duel', strength: 0.6 });
         }
       }
     }
@@ -1647,10 +1880,23 @@ export class World {
     this.brush.active = false;
     if (this.phase === PHASE_SLIDE && this.moving) {
       const s = this.moving;
+      // Who is actually on the brush: both sweepers, or the fresher
+      // one alone. Their legs set brush.power, which the physics and
+      // the polish deposit both read.
+      const crewOnBrush = (team, count) => {
+        const crew = this.crewFor(team);
+        const picked = count >= 2 ? crew
+          : [crew[crew[0].eff >= crew[1].eff ? 0 : 1]];
+        return picked.map((c) => ({
+          ...c, side: c.slot === 0 ? -1 : 1,
+          dx: (c.slot === 0 ? -0.88 : 0.88), dy: 0.25 - c.slot * 0.55,
+        }));
+      };
       if (s.team === 0 && input.sweep) {
         this.brush = {
           x: s.x + (input.sweepX || 0), y: s.y + 0.85, active: true, team: 0,
-          style: 'player', count: 2,
+          style: 'player', count: 2, power: this.crewPower(0, 2),
+          crew: crewOnBrush(0, 2),
         };
       } else if (s.team === 1 && s.aiSweep) {
         const style = s.aiSweep;
@@ -1658,10 +1904,21 @@ export class World {
           || (style === 'thief' && (this.slickAt(s.x, s.y) > 0.22 || s.y > 27))
           || (style === 'keeper' && s.y > 29.5);
         if (wants) {
+          const count = style === 'highway' ? 2 : 1;
           this.brush = {
-            x: s.x, y: s.y + 0.85, active: true, team: 1, style,
-            count: style === 'highway' ? 2 : 1,
+            x: s.x, y: s.y + 0.85, active: true, team: 1, style, count,
+            power: this.crewPower(1, count), crew: crewOnBrush(1, count),
           };
+        }
+      }
+      if (this.brush.active && this.brush.crew) {
+        // Legs drain while the brush is down; swept metres are kept
+        // by name for the ledger the crew earns.
+        const speed = Math.hypot(s.vx || 0, s.vy || 0);
+        for (const c of this.brush.crew) {
+          const state = this.crewState[this.brush.team][c.slot];
+          state.stamina = Math.max(0, state.stamina - (dt * 0.006) / c.endurance);
+          state.swept += speed * dt;
         }
       }
       if (this.brush.active) {
@@ -1670,6 +1927,11 @@ export class World {
       }
     }
 
+    if (this.phase !== PHASE_SLIDE) {
+      for (const team of this.crewState) {
+        for (const c of team) c.stamina = Math.min(1, c.stamina + dt * 0.0035);
+      }
+    }
     let moving = false;
     for (const s of this.stones) {
       if (!s.live) continue;

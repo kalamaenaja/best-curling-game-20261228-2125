@@ -1572,6 +1572,39 @@ function drawStoneBody(ctx, def, team, cx, cy, r, wear = null) {
     ctx.moveTo(cx - r * 0.55, by + r * 0.34);
     ctx.lineTo(cx + r * 0.55, by - r * 0.34);
     ctx.stroke();
+  } else if (def.mark === 'stripe3') {
+    for (const off of [-0.3, 0, 0.3]) ctx.fillRect(cx - r * 0.72, by + off * r - r * 0.055, r * 1.44, r * 0.11);
+  } else if (def.mark === 'ringdot') {
+    ctx.lineWidth = r * 0.09;
+    ctx.beginPath(); ctx.ellipse(cx, by, r * 0.46, r * 0.3, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, by, r * 0.13, 0, Math.PI * 2); ctx.fill();
+  } else if (def.mark === 'checker') {
+    for (let ix = -2; ix <= 2; ix += 1) {
+      for (let iy = -1; iy <= 1; iy += 1) {
+        if ((ix + iy) % 2 === 0) ctx.fillRect(cx + ix * r * 0.28 - r * 0.13, by + iy * r * 0.28 - r * 0.13, r * 0.26, r * 0.26);
+      }
+    }
+  } else if (def.mark === 'chevron') {
+    ctx.lineWidth = r * 0.15; ctx.lineCap = 'round';
+    for (const off of [-0.34, 0.06]) {
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.5, by + off * r + r * 0.22);
+      ctx.lineTo(cx, by + off * r - r * 0.16);
+      ctx.lineTo(cx + r * 0.5, by + off * r + r * 0.22);
+      ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
+  } else if (def.mark === 'half') {
+    ctx.fillRect(cx - r * 0.72, by - r * 0.5, r * 0.72, r * 1.0);
+    ctx.beginPath(); ctx.arc(cx + r * 0.34, by, r * 0.14, 0, Math.PI * 2); ctx.fill();
+  } else if (def.mark === 'diamond') {
+    ctx.beginPath();
+    ctx.moveTo(cx, by - r * 0.4); ctx.lineTo(cx + r * 0.42, by);
+    ctx.lineTo(cx, by + r * 0.4); ctx.lineTo(cx - r * 0.42, by);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = HC ? (team === 0 ? '#e69f00' : '#0072b2') : def.band;
+    ctx.beginPath(); ctx.arc(cx, by, r * 0.12, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
   } else if (def.mark === 'star') {
     ctx.beginPath();
     for (let i = 0; i < 10; i += 1) {
@@ -1635,51 +1668,63 @@ function drawStoneBody(ctx, def, team, cx, cy, r, wear = null) {
       ctx.fillRect(bx - br * 0.42, byy - br * 0.42, br * 0.84, br * 0.84);
     }
   }
-  // Condition you can see: a pale chip bitten out of the rim, scratch
-  // lines across the granite, a bright shine arc on a polished stone.
+  // Condition you can see, accumulated mark by mark: chip bites at the
+  // angle the hit landed, scratch lines rough ice wrote, shine arcs
+  // that multiply as polish builds. Staged wear without recorded marks
+  // synthesises the same count deterministically from the levels.
   if (wear && r > 15) {
-    if (wear.polish >= 0.4) {
-      ctx.beginPath();
-      ctx.ellipse(cx, cy - r * 0.1, r * 0.86, r * 0.62, 0, Math.PI * 1.08, Math.PI * 1.62);
-      ctx.strokeStyle = `rgba(230,248,255,${0.35 + wear.polish * 0.45})`;
-      ctx.lineWidth = Math.max(2, r * 0.09);
+    if (wear.polish >= 0.25) {
+      const arcs = 1 + Math.floor(wear.polish * 2.4);
       ctx.lineCap = 'round';
-      ctx.stroke();
-      ctx.lineCap = 'butt';
-    }
-    if (wear.scratch >= 0.3) {
-      const rand = makeRandom(hashString(def.name) ^ 0x5eed);
-      ctx.strokeStyle = 'rgba(235,242,248,0.75)';
-      ctx.lineWidth = Math.max(1.2, r * 0.035);
-      const n = 3 + Math.floor(wear.scratch * 5);
-      for (let i = 0; i < n; i += 1) {
-        const a = rand() * Math.PI * 2;
-        const d = (0.35 + rand() * 0.5) * r;
-        const px = cx + Math.cos(a) * d;
-        const py = cy + Math.sin(a) * d * 0.72;
+      for (let i = 0; i < arcs; i += 1) {
         ctx.beginPath();
-        ctx.moveTo(px - r * 0.22, py + r * 0.1);
-        ctx.lineTo(px + r * 0.22, py - r * 0.1);
+        ctx.ellipse(cx, cy - r * 0.1, r * (0.86 - i * 0.13), r * (0.62 - i * 0.1),
+          0, Math.PI * (1.08 + i * 0.12), Math.PI * (1.62 - i * 0.05));
+        ctx.strokeStyle = `rgba(230,248,255,${0.3 + wear.polish * 0.45})`;
+        ctx.lineWidth = Math.max(2, r * 0.08);
         ctx.stroke();
       }
+      ctx.lineCap = 'butt';
     }
-    if (wear.chip >= 0.28) {
-      const a = ((hashString(def.name) % 360) / 360) * Math.PI * 2;
-      const px = cx + Math.cos(a) * r * 0.97;
-      const py = cy + Math.sin(a) * r * 0.74;
-      const cr = r * (0.16 + wear.chip * 0.22);
-      ctx.beginPath();
-      ctx.moveTo(px - cr, py + cr * 0.5);
-      ctx.lineTo(px - cr * 0.25, py - cr * 0.85);
-      ctx.lineTo(px + cr * 0.8, py - cr * 0.35);
-      ctx.lineTo(px + cr, py + cr * 0.55);
-      ctx.lineTo(px + cr * 0.1, py + cr * 0.25);
-      ctx.closePath();
-      ctx.fillStyle = '#dfe6ec';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(30,40,52,0.8)';
-      ctx.lineWidth = Math.max(1.2, r * 0.04);
-      ctx.stroke();
+    const marks = (wear.marks && wear.marks.length) ? wear.marks : [
+      ...Array.from({ length: Math.floor(wear.chip * 4) }, (_, i) => ({
+        kind: 'chip', angle: ((hashString(def.name) + i * 137) % 360) / 360 * Math.PI * 2,
+        size: 0.7 + wear.chip,
+      })),
+      ...Array.from({ length: Math.floor(wear.scratch * 6) }, (_, i) => ({
+        kind: 'scratch', angle: ((hashString(def.name) ^ (i * 89)) % 360) / 360 * Math.PI * 2,
+        size: 0.8,
+      })),
+    ];
+    for (const m of marks) {
+      if (m.kind === 'scratch') {
+        const d = r * 0.62;
+        const px = cx + Math.cos(m.angle) * d;
+        const py = cy + Math.sin(m.angle) * d * 0.72;
+        const tx = -Math.sin(m.angle); const ty = Math.cos(m.angle) * 0.72;
+        ctx.strokeStyle = 'rgba(235,242,248,0.8)';
+        ctx.lineWidth = Math.max(1.2, r * 0.035);
+        ctx.beginPath();
+        ctx.moveTo(px - tx * r * 0.2 * m.size, py - ty * r * 0.2 * m.size);
+        ctx.lineTo(px + tx * r * 0.2 * m.size, py + ty * r * 0.2 * m.size);
+        ctx.stroke();
+      } else {
+        const px = cx + Math.cos(m.angle) * r * 0.97;
+        const py = cy + Math.sin(m.angle) * r * 0.74;
+        const cr = r * 0.15 * m.size;
+        ctx.beginPath();
+        ctx.moveTo(px - cr, py + cr * 0.5);
+        ctx.lineTo(px - cr * 0.25, py - cr * 0.85);
+        ctx.lineTo(px + cr * 0.8, py - cr * 0.35);
+        ctx.lineTo(px + cr, py + cr * 0.55);
+        ctx.lineTo(px + cr * 0.1, py + cr * 0.25);
+        ctx.closePath();
+        ctx.fillStyle = '#dfe6ec';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(30,40,52,0.8)';
+        ctx.lineWidth = Math.max(1.2, r * 0.04);
+        ctx.stroke();
+      }
     }
   }
   // Handle: gooseneck + grip in the stone's handle colour.
@@ -1687,10 +1732,23 @@ function drawStoneBody(ctx, def, team, cx, cy, r, wear = null) {
   ctx.ellipse(cx, cy - r * 0.24, r * 0.36, r * 0.21, 0, 0, Math.PI * 2);
   ctx.fillStyle = '#2c3542';
   ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(cx, cy - r * 0.34, r * 0.27, r * 0.13, 0, 0, Math.PI * 2);
+  // Grip shape is part of the stone's identity: bar, knob or loop.
   ctx.fillStyle = def.handle || '#e8edf2';
-  ctx.fill();
+  ctx.strokeStyle = def.handle || '#e8edf2';
+  if (def.grip === 'knob') {
+    ctx.beginPath();
+    ctx.arc(cx, cy - r * 0.36, r * 0.17, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (def.grip === 'loop') {
+    ctx.lineWidth = Math.max(2.5, r * 0.09);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - r * 0.36, r * 0.24, r * 0.15, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else { // bar
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - r * 0.34, r * 0.34, r * 0.11, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.beginPath();
   ctx.ellipse(cx - r * 0.08, cy - r * 0.38, r * 0.12, r * 0.05, -0.3, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
@@ -1831,17 +1889,47 @@ function drawBrush(ctx, world) {
   }
   if (!world.brush.active || !world.moving) return;
   const b = world.brush;
-  const outfit = b.team === 0 ? PLAYER_OUTFIT : world.opponent.outfit;
-  const count = b.count || 1;
-  for (let i = 0; i < count; i += 1) {
-    const side = count === 1 ? 1 : (i === 0 ? -1 : 1);
-    const p = project(b.x + side * 0.88, b.y + 0.25 - i * 0.55);
-    drawPerson(ctx, p.x, p.y, 1.74 * p.scale, outfit, 'sweep', -side, world.time + i * 0.37);
+  // The polish being deposited, visible as it lands: a glossy cyan
+  // smear under the brush, brighter the fresher the crew's legs.
+  const bp = project(b.x, b.y - 0.35);
+  ctx.beginPath();
+  ctx.ellipse(bp.x, bp.y, Math.min(96, 0.62 * bp.scale), Math.min(30, 0.19 * bp.scale), 0, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(64,190,255,${0.16 + 0.3 * Math.min(1.1, b.power || 1)})`;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(bp.x, bp.y, Math.min(46, 0.3 * bp.scale), Math.min(15, 0.1 * bp.scale), 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(225,250,255,0.5)';
+  ctx.fill();
+  const crew = (b.crew && b.crew.length) ? b.crew
+    : world.crewFor(b.team).slice(0, b.count || 1).map((c) => ({
+      ...c, side: c.slot === 0 ? -1 : 1, dx: c.slot === 0 ? -0.88 : 0.88, dy: 0.25 - c.slot * 0.55,
+    }));
+  for (const c of crew) {
+    const p = project(b.x + c.dx, b.y + c.dy);
+    const h = 1.74 * p.scale;
+    // Tired sweepers visibly labour: slower brush, deeper lean cycle.
+    const pace = 0.55 + 0.45 * c.stamina;
+    drawPerson(ctx, p.x, p.y, h, c.outfit, 'sweep', -c.side, world.time * pace + c.slot * 0.37);
+    // Name + legs over each sweeper — who is spending what.
+    const label = c.name;
+    ctx.font = `800 17px ${FONT_UI}`;
+    const w = Math.max(64, ctx.measureText(label).width + 22);
+    const lx = Math.max(w / 2 + 8, Math.min(VIEW.width - w / 2 - 8,
+      p.x + c.side * (w / 2 + 40)));
+    const ly = Math.max(210, Math.min(VIEW.height - 150, p.y - h * 0.58));
+    panel(ctx, lx - w / 2, ly - 17, w, 42,
+      b.team === 0 ? 'rgba(120,28,18,0.94)' : 'rgba(16,52,96,0.94)', 'rgba(255,255,255,0.45)');
+    text(ctx, label, lx, ly - 4, 17, '#ffffff');
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.fillRect(lx - w / 2 + 8, ly + 9, w - 16, 7);
+    ctx.fillStyle = c.stamina > 0.55 ? '#8fe3a8' : c.stamina > 0.3 ? '#f2c94c' : '#ff8a7a';
+    ctx.fillRect(lx - w / 2 + 8, ly + 9, (w - 16) * Math.max(0, Math.min(1, c.stamina)), 7);
   }
-  // Ice spray off the brush heads.
+  // Ice spray off the brush heads, thicker with fresher legs.
   const rand = makeRandom(Math.floor(world.time * 24));
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  for (let i = 0; i < 16; i += 1) {
+  const spray = Math.round(8 + 12 * Math.min(1.1, b.power || 1));
+  for (let i = 0; i < spray; i += 1) {
     const q = project(b.x + (rand() - 0.5) * 0.9, b.y - rand() * 0.5);
     ctx.beginPath();
     ctx.arc(q.x, q.y - rand() * 0.22 * q.scale, Math.max(1, 0.02 * q.scale), 0, Math.PI * 2);
@@ -1850,6 +1938,51 @@ function drawBrush(ctx, world) {
 }
 
 /** The two skips at the house: opponent calling the line, your vice watching. */
+/** Roads from earlier ends, ghost-labelled on the ice with builder and
+ *  end — the memory is signed, so riding it is a named theft. */
+function drawRoadLabels(ctx, world) {
+  if (world.phase === PHASE_END || world.phase === PHASE_OVER) return;
+  const seen = new Set();
+  const roads = [...world.roadMemory]
+    .filter((r) => world.laneRoadMetres(r.lane) >= 8)
+    .sort((a, b) => b.cells - a.cells)
+    .filter((r) => {
+      // One signed label per team: neighbouring lane buckets of the
+      // same road must not sign it twice.
+      if (seen.has(r.team)) return false;
+      seen.add(r.team);
+      return true;
+    })
+    .slice(0, 2);
+  roads.forEach((road, i) => {
+    // Aim zoom + panel own the foreground; AI cup panel owns the left.
+    const y = world.phase === PHASE_AIM ? 32.5 - i * 2.6
+      : world.phase === PHASE_AI ? 27 - i * 3.4 : 25.5 - i * 4.2;
+    const p = project(road.lane, y);
+    if (p.y < 150 || p.y > VIEW.height - 60) return;
+    const who = road.team === 0 ? 'YOUR' : `${world.opponent.team}'S`;
+    const label = `${who} END-${road.end} ROAD · ${world.laneRoadMetres(road.lane)}M`;
+    ctx.font = `800 18px ${FONT_UI}`;
+    const w = ctx.measureText(label).width + 30;
+    // Chip sits beside its lane, leader tick onto the polish itself.
+    const side = world.phase === PHASE_AI ? 1 : (road.lane <= 0 ? -1 : 1);
+    // Chips hug the boards, clear of sweepers and the stone; the
+    // leader line does the pointing.
+    const lx = side < 0 ? w / 2 + 18 : VIEW.width - w / 2 - 18;
+    const ly = Math.max(196, Math.min(VIEW.height - 90, p.y));
+    ctx.strokeStyle = road.team === 0 ? 'rgba(255,170,140,0.9)' : 'rgba(140,220,255,0.9)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(lx - side * w / 2, ly);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    panel(ctx, lx - w / 2, ly - 20, w, 40,
+      road.team === 0 ? 'rgba(90,26,18,0.92)' : 'rgba(14,44,80,0.92)',
+      road.team === 0 ? 'rgba(255,170,140,0.8)' : 'rgba(140,220,255,0.8)');
+    text(ctx, label, lx, ly + 1, 18, '#ffffff');
+  });
+}
+
 function drawSkips(ctx, world) {
   const opp = world.opponent;
   const rp = project(3.32, 33.0);
@@ -1928,8 +2061,10 @@ function drawStoneTable(ctx, world, x, y, w) {
         : label === 'POLISHED' ? '#8fe3a8' : 'rgba(255,255,255,0.22)';
       panel(ctx, cx, ry, chipW, 40,
         team === 0 ? 'rgba(90,26,18,0.9)' : 'rgba(18,48,86,0.9)', border);
-      text(ctx, def.name, cx + chipW / 2, ry + 13, 16, '#ffffff');
-      text(ctx, label, cx + chipW / 2, ry + 30, 14,
+      // The stone itself, small: band mark, grip and marks included.
+      drawStoneBody(ctx, def, team, cx + 24, ry + 22, 17, world.wearOf(def.name));
+      text(ctx, def.name, cx + chipW / 2 + 14, ry + 13, 16, '#ffffff');
+      text(ctx, label, cx + chipW / 2 + 14, ry + 30, 14,
         label === 'CHIPPED' || label === 'BATTERED' ? '#ffd98a'
           : label === 'POLISHED' ? '#8fe3a8' : '#aebfd2');
     }
@@ -2133,8 +2268,9 @@ function drawBanner(ctx, world) {
   // (audit line included) must end before it, never slide under it.
   const sweepOwned = world.phase === PHASE_SLIDE && world.moving && world.moving.team === 0;
   const centre = world.phase === PHASE_AI ? 806 : sweepOwned ? 472 : VIEW.width / 2;
-  const maxW = world.phase === PHASE_AI ? 720 : sweepOwned ? 800 : 800;
-  const rightLimit = sweepOwned ? 948 : VIEW.width - 16;
+  const maxW = world.phase === PHASE_AI ? 720 : sweepOwned ? 800
+    : world.phase === PHASE_AIM ? 640 : 800; // aim: chip left, weight right
+  const rightLimit = sweepOwned ? 948 : world.phase === PHASE_AIM ? 1124 : VIEW.width - 16;
   let titleSize = 37;
   ctx.font = `800 ${titleSize}px ${FONT_UI}`;
   while (ctx.measureText(title).width > maxW && titleSize > 26) {
@@ -2157,15 +2293,16 @@ function drawBanner(ctx, world) {
   let auditSize = 20;
   if (audit) {
     ctx.font = `800 ${auditSize}px ${FONT_UI}`;
-    while (ctx.measureText(audit).width > maxW + 40 && auditSize > 16) {
+    while (ctx.measureText(audit).width > maxW && auditSize > 15) {
       auditSize -= 1;
       ctx.font = `800 ${auditSize}px ${FONT_UI}`;
     }
   }
   const auditW = audit ? ctx.measureText(audit).width : 0;
-  const w = Math.min(rightLimit - 16,
+  const leftLimit = world.phase === PHASE_AIM ? 404 : 16; // ice-report chip owns top-left
+  const w = Math.min(rightLimit - leftLimit,
     Math.max(titleW, subW, quoteW, auditW, 440) + (callout ? 118 : 60));
-  const x = Math.max(16, Math.min(rightLimit - w, centre - w / 2));
+  const x = Math.max(leftLimit, Math.min(rightLimit - w, centre - w / 2));
   const h = (callout && quote ? 108 : 88) + (audit ? 30 : 0);
   const y = world.phase === PHASE_AIM || world.phase === PHASE_AI ? 104 : VIEW.height - 132;
   panel(ctx, x, y, w, h, team === 2 ? 'rgba(46,58,72,0.97)' : team === 0 ? 'rgba(120,28,18,0.95)' : 'rgba(16,52,96,0.95)',
@@ -2296,8 +2433,11 @@ function drawEndPanel(ctx, world) {
     roadRows.push(['biggest miss',
       `${s.biggestMiss.name} ${Math.abs(s.biggestMiss.deltaY).toFixed(1)} m ${s.biggestMiss.deltaY >= 0 ? 'long' : 'short'} of forecast`]);
   }
+  const ice = world.iceReport();
+  roadRows.push(['ice report',
+    `rough ${ice.roughPct}% · slick ${ice.slickPct}% · ×${ice.roughenRate} roughen`]);
   roadRows.forEach((row, i) => {
-    const ry = gy + 32 + i * 31;
+    const ry = gy + 30 + i * 29;
     text(ctx, row[0], x + 428, ry, 18, '#8fa3ba', 'left', FONT_UI, 600);
     fitText(ctx, row[1], x + w - 36, ry, 300, 19, '#ffffff', 'right', 800);
   });
@@ -2572,11 +2712,25 @@ function drawAim(ctx, world) {
   text(ctx, wearLabel, 616, VIEW.height - 298, 24,
     wearLabel === 'CHIPPED' || wearLabel === 'BATTERED' ? '#ffb3a3'
       : wearLabel === 'POLISHED' ? '#8fe3a8' : '#c8d4e2', 'right');
-  text(ctx, `${def.kg.toFixed(1)} kg · ${world.wearNote(def.name)} · curl ${world.aim.curl > 0 ? '⟲' : '⟳'}`,
-    50, VIEW.height - 270, 20, '#c8d4e2', 'left', FONT_UI, 600);
+  // The granite in the forecast, by name and in metres against fresh.
+  const stoneNote = `${def.kg.toFixed(1)} kg · ${world.stoneForecastNote(def, fc)} · curl ${world.aim.curl > 0 ? '⟲' : '⟳'}`;
+  let noteSize = 20;
+  ctx.font = `600 ${noteSize}px ${FONT_UI}`;
+  while (ctx.measureText(stoneNote).width > 566 && noteSize > 16) {
+    noteSize -= 1;
+    ctx.font = `600 ${noteSize}px ${FONT_UI}`;
+  }
+  text(ctx, stoneNote, 50, VIEW.height - 270, noteSize, '#c8d4e2', 'left', FONT_UI, 600);
   const cond = world.iceCondition();
-  text(ctx, `ICE: ${world.conditionLabel()} — ${cond.effect}`,
-    50, VIEW.height - 248, 19, '#9fd8f2', 'left', FONT_UI, 700);
+  const ice = world.iceReport();
+  const iceLine = `ICE: ${world.conditionLabel()} — ${cond.effect} · rough ${ice.roughPct}% slick ${ice.slickPct}%`;
+  let iceSize = 19;
+  ctx.font = `700 ${iceSize}px ${FONT_UI}`;
+  while (ctx.measureText(iceLine).width > 566 && iceSize > 15) {
+    iceSize -= 1;
+    ctx.font = `700 ${iceSize}px ${FONT_UI}`;
+  }
+  text(ctx, iceLine, 50, VIEW.height - 248, iceSize, '#9fd8f2', 'left', FONT_UI, 700);
   // The duel in the panel: who owns which lane, and what it costs.
   const duel = world.duelState();
   let duelDetailSize = 20;
@@ -2602,7 +2756,10 @@ function drawAim(ctx, world) {
   };
   fitLine(`SAVE ICE  ${outcome(fc)} — rough kept, no road for ${opp.team}`,
     VIEW.height - 172, '#ffffff');
-  fitLine(`SWEEP  ${gain >= 0.1 ? `+${gain.toFixed(1)} m → ` : ''}${outcome(fcSweep)} — ~${Math.max(0, Math.round(fcSweep.y))} m road for ${opp.team}`,
+  // The crew is priced into the fork: names, legs, and what tired
+  // brushes do to the metres on offer.
+  const crew = world.crewLabel(0, 2);
+  fitLine(`SWEEP  ${gain >= 0.1 ? `+${gain.toFixed(1)} m ` : ''}${outcome(fcSweep)} · ${crew.names} ${crew.pct}%${crew.tired ? ' tired' : ' legs'} · road for ${opp.team}`,
     VIEW.height - 146, '#f2c94c');
   // Stone order, priced by wear: swap the next two stones before throwing.
   // The forecast below is the swapped stone on the same aim, so the choice
@@ -2878,6 +3035,7 @@ function drawScene(ctx, world, propsFront = true) {
   drawIce(ctx, world);
   drawWear(ctx, world);
   drawCondition(ctx, world);
+  drawRoadLabels(ctx, world);
   drawSkips(ctx, world);
   drawSigns(ctx, world);
   drawBrush(ctx, world);
@@ -2927,11 +3085,19 @@ function drawGhostChip(ctx, world) {
 function drawConditionChip(ctx, world) {
   if (world.phase === PHASE_END || world.phase === PHASE_OVER) return;
   if (world.phase === PHASE_AI) return; // cup panel owns the left
-  const label = `ICE · ${world.conditionLabel()}`;
-  ctx.font = `800 21px ${FONT_UI}`;
-  const w = ctx.measureText(label).width + 36;
-  panel(ctx, 24, 104, w, 44, 'rgba(46,58,72,0.95)', 'rgba(159,216,242,0.7)');
-  text(ctx, label, 24 + w / 2, 127, 21, '#cfeeff');
+  // One merged chip: the end's named condition over its ice report —
+  // how much sheet is rough, how much is slick road, and this rink's
+  // roughening rate. No second HUD box for the same ice.
+  const ice = world.iceReport();
+  const label = `ICE REPORT · ${world.conditionLabel()}`;
+  const sub = `rough ${ice.roughPct}% · slick ${ice.slickPct}% · roughens ×${ice.roughenRate}/end`;
+  ctx.font = `800 20px ${FONT_UI}`;
+  const w1 = ctx.measureText(label).width;
+  ctx.font = `700 17px ${FONT_UI}`;
+  const w = Math.max(w1, ctx.measureText(sub).width) + 36;
+  panel(ctx, 24, 104, w, 66, 'rgba(46,58,72,0.95)', 'rgba(159,216,242,0.7)');
+  text(ctx, label, 24 + w / 2, 124, 20, '#cfeeff');
+  text(ctx, sub, 24 + w / 2, 150, 17, '#aebfd2', 'center', FONT_UI, 700);
 }
 
 export function render(ctx, world, screen) {
@@ -2960,20 +3126,23 @@ export function render(ctx, world, screen) {
     const sweeping = world.brush.active;
     panel(ctx, VIEW.width - 452, 104, 428, 106,
       'rgba(16,22,30,0.92)', sweeping ? 'rgba(242,201,76,0.7)' : 'rgba(255,255,255,0.3)');
+    const crewNow = world.crewLabel(s.team,
+      sweeping ? (world.brush.count || 2)
+        : (s.team === 0 || world.opponent.style === 'highway' ? 2 : 1));
     if (s.team === 0) {
       text(ctx, sweeping ? `SWEEPING ${s.def.name} — +DISTANCE` : 'SAVE THE ICE?',
         VIEW.width - 238, 132, 24, sweeping ? '#f2c94c' : '#ffffff');
-      text(ctx, sweeping
-        ? `this road stays for ${world.opponent.team}`
-        : 'farther now — a road for them later',
-      VIEW.width - 238, 166, 19, '#c8d4e2', 'center', FONT_UI, 600);
+      fitText(ctx, sweeping
+        ? `${crewNow.names} ${crewNow.pct}% legs · road stays for ${world.opponent.team}`
+        : `${crewNow.names} ready — farther now, road later`,
+      VIEW.width - 238, 166, 404, 19, '#c8d4e2', 'center', 600);
     } else {
       text(ctx, sweeping ? `${world.opponent.team} SWEEPS ${s.def.name}` : `${s.def.name} RUNS ON ROUGH ICE`,
         VIEW.width - 238, 132, 24, '#a8d2f5');
-      text(ctx, sweeping
-        ? 'the road gets longer for everyone'
-        : `${world.opponent.name} is saving the polish`,
-      VIEW.width - 238, 166, 19, '#c8d4e2', 'center', FONT_UI, 600);
+      fitText(ctx, sweeping
+        ? `${crewNow.names} ${crewNow.pct}% legs · polish lands for everyone`
+        : `${world.opponent.name} saves ${crewNow.names}' legs and polish`,
+      VIEW.width - 238, 166, 404, 19, '#c8d4e2', 'center', 600);
     }
     text(ctx, world.fastForward ? 'FAST-FORWARDING…' : 'ENTER = FAST-FORWARD',
       VIEW.width - 238, 194, 17, '#8fa3ba', 'center', FONT_UI, 700);
